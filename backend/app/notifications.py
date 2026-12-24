@@ -40,7 +40,7 @@ def share_eta(s: Session, res: Reservation, now: datetime):
     """The single place where trip data becomes visible to a venue."""
     if res.shared_eta != res.adjusted_eta:
         res.shared_eta = res.adjusted_eta
-        audit(s, res, now, "ETA_SHARED", f"newEta {hhmm(res.adjusted_eta)}, delayMinutes {delay_minutes(res)}",
+        audit(s, res, now, "ETA_SHARED", f"arrival {hhmm(res.adjusted_eta)}, " + (f"{delay_minutes(res)} min late" if delay_minutes(res) else "on time"),
               res.slot.business_id)
 
 

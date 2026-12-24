@@ -330,7 +330,9 @@ def demo_change(body: DemoSettings, p: Platform = Depends(get_platform)):
 @demo.post("/advance")
 def demo_advance(body: Advance, p: Platform = Depends(get_platform)):
     for _ in range(body.minutes * 2):
-        p.step()
+        if p.step():
+            p.speed = 0
+            break
     return demo_json(p)
 
 

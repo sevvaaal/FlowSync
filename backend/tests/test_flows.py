@@ -30,6 +30,16 @@ def test_ask_first_shares_nothing_before_approval(demo):
     assert demo.board(rid)["alert"]
 
 
+def test_demo_clock_stops_when_somebody_must_answer(demo):
+    rid = demo.booked("ASK_FIRST")
+    demo.until(lambda: demo.guest(rid)["departed"])
+    demo.platform.world.traffic = "JAM"
+    before = demo.platform.clock.now
+    demo.call("guest", "POST", "/demo/advance", minutes=60)
+    assert demo.guest(rid)["consentPrompt"]
+    assert (demo.platform.clock.now - before).total_seconds() < 600
+
+
 def test_ask_first_expires_after_three_minutes(demo):
     rid = demo.booked("ASK_FIRST")
     demo.drive_into_jam(rid, jam="HEAVY")

@@ -5,9 +5,11 @@ import secrets
 import threading
 from datetime import datetime
 
+from sqlalchemy import or_, select
+
 from .clock import SimClock
 from .locks import SlotLocks
-from .models import make_session_factory
+from .models import ACTIVE, DelayEvent, Reservation, make_session_factory
 from .monitoring import DelayDetectorService, MonitoringService
 from .notifications import GuestAlertObserver, SimulatedGateway, VenueAlertObserver, VenueDispatcher
 from .phones import Phones
@@ -32,6 +34,7 @@ class Platform:
             self.clock = SimClock(start)
             self.world = World()
             self.speed = 0
+            self.waiting: set[tuple] = set()
             self._sessions = make_session_factory(self.db_path)
             self.locks = SlotLocks()
             maps = SimulatedMapsAdapter(self.world)
@@ -49,12 +52,23 @@ class Platform:
         """One transaction: commits at the end, rolls back on an error."""
         return self._sessions.begin()
 
-    def step(self):
+    def step(self) -> bool:
+        """Moves the clock one step. True if somebody now has a new question
+        to answer, so that the demo can stop there."""
         with self.step_lock:
             now = self.clock.advance()
             with self.session() as s:
                 self.monitoring.step(s, now)
+                s.flush()
+                waiting = {tuple(row) for row in s.execute(
+                    select(DelayEvent.delay_id, DelayEvent.consent_state, DelayEvent.venue_alerted_at)
+                    .join(Reservation, Reservation.reservation_id == DelayEvent.reservation_id)
+                    .where(DelayEvent.is_resolved.is_(False), Reservation.status.in_(ACTIVE),
+                           or_(DelayEvent.consent_state == "PENDING", DelayEvent.venue_alerted_at.is_not(None))))}
+            new_question = bool(waiting - self.waiting)
+            self.waiting = waiting
             self.version += 1
+            return new_question
 
     async def run_worker(self):
         while True:
@@ -62,5 +76,6 @@ class Platform:
                 await asyncio.sleep(0.1)
                 continue
             await asyncio.sleep(30 / self.speed)
-            if self.speed:
-                await asyncio.to_thread(self.step)
+            if self.speed and await asyncio.to_thread(self.step):
+                self.speed = 0
+                self.version += 1

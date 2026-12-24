@@ -13,6 +13,9 @@ from .notifications import audit, notify_guest
 from .routing import parse_point
 
 
+MODE_NAMES = {"AUTO_SHARE": "Share", "ASK_FIRST": "Ask me", "PRIVATE": "Private"}
+
+
 def free_slots(s, business_id: str, party: int, after, before=None, limit: int = 4) -> list[AvailabilitySlot]:
     query = select(AvailabilitySlot).where(AvailabilitySlot.business_id == business_id,
                                            AvailabilitySlot.remaining_capacity >= party,
@@ -81,7 +84,7 @@ class ReservationService:
                 s.flush()
                 s.add(TrafficSnapshot(snapshot_id=new_id("t"), route_id=plan.route_id, captured_at=now,
                                       congestion_level=eta.congestion, predicted_delay_min=eta.traffic_delay_min))
-                audit(s, res, now, "CONSENT_SET", f"Sharing mode set to {sharing_mode} at booking")
+                audit(s, res, now, "CONSENT_SET", f"Guest booked with “{MODE_NAMES[sharing_mode]}”")
                 self.p.phones.add(res.reservation_id, start, dest, transport_mode)
                 return res, eta
 
@@ -90,7 +93,7 @@ class ReservationService:
             now = self.p.clock.now
             res = self.owned_by_guest(s, user, reservation_id)
             res.sharing_mode = mode
-            record = audit(s, res, now, "CONSENT_SET", f"Sharing mode changed to {mode}")
+            record = audit(s, res, now, "CONSENT_SET", f"Guest switched to “{MODE_NAMES[mode]}”")
             delay = open_delay(s, reservation_id)
             if mode != "AUTO_SHARE":
                 res.shared_eta = None  # withdrawn: the dashboard loses the ETA at once
