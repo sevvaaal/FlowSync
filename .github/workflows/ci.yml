@@ -38,6 +38,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+        timeout-minutes: 3 # a deadlock in the backend would hang for ever
       - run: npm run build:pages
       - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
         uses: actions/upload-pages-artifact@v3

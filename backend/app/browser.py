@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import tempfile
+import time
 
 import anyio.to_thread
 
@@ -23,8 +24,17 @@ async def _run_directly(func, *args, **_):
     return func(*args)
 
 
+def _wait(seconds: float):
+    """In Pyodide, time.sleep lets other tasks run in the middle of our code.
+    They could then wait for ever for a lock that the sleeping code holds."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        pass
+
+
 anyio.to_thread.run_sync = _run_directly
 asyncio.to_thread = _run_directly
+time.sleep = _wait
 
 
 def browser_get_json(url: str):

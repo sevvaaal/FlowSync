@@ -73,7 +73,7 @@ main {
 .booking { display: grid; gap: 16px; padding: 28px 22px; }
 .booking label, .change-form label, .sign-in label, .rules label { display: grid; gap: 4px; font-weight: 600; font-size: 0.9375rem; }
 .booking select, .booking input, .change-form select, .change-form input, .sign-in input { width: 100%; font-weight: 400; }
-.plan-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 8px; }
+.plan-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 8px; align-items: end; }
 .plan-row select, .plan-row input { padding: 0 8px; }
 .my-trips { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 22px; border-bottom: 1.5px solid var(--ink); }
 .choice legend { font-weight: 600; font-size: 0.9375rem; margin-bottom: 4px; }
