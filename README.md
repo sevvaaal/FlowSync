@@ -6,7 +6,9 @@ location is never shown to the restaurant and never written to the database.
 
 This repository holds a working demo of the core flow.
 
-## Run it
+**Try it in your browser: <https://sevvaaal.github.io/FlowSync/>**. The first visit takes about ten seconds to start.
+
+## Run it on your computer
 
 You need Python 3.11 or newer and Node.js 22 or newer.
 
@@ -33,9 +35,13 @@ The start page shows both screens and signs in by itself. To use them like real 
 | --- | --- |
 | <http://localhost:8000/#/guest> | `guest@flowsync.test`, or create an account |
 | <http://localhost:8000/#/restaurant> | `staff@flowsync.test` (Moda Sofrası) or `staff2@flowsync.test` (Karaköy Balıkhane) |
+| <http://localhost:8000/#/admin> | `admin@flowsync.test` |
 
-All demo accounts share the password `DEMO_PASSWORD` in `backend/app/seed.py`. New accounts disappear with **Start over**.
-Control the clock and the traffic from the start page in a third tab.
+*Use the demo account* signs in without typing. All demo accounts share the password `DEMO_PASSWORD` in `backend/app/seed.py`. New accounts disappear with **Start over**.
+Control the clock and the traffic from the start page in another tab.
+
+The administrator checks consent records (who agreed to what, what was shared, and when), blocks accounts, and adds staff
+accounts. Trip data stays out of this page.
 
 ## Five stories to show
 
@@ -79,6 +85,19 @@ FlowSync sends at most one route request per second, and only one per trip while
 The `/api/v1/demo/*` endpoints sign in without a password. They exist for the presentation only, so do not put this
 version on a public server.
 
+## The version on GitHub Pages
+
+GitHub Pages only serves files, so there the same Python backend runs inside the visitor's browser with
+[Pyodide](https://pyodide.org). Every visitor has a private copy, and it is gone when the page closes. Tabs of one browser
+share it, except in browsers without shared workers, such as Chrome on Android. Every push to `main` that passes the
+tests updates the site.
+
+```bash
+cd frontend && npm test && npm run build:pages
+```
+
+`npm test` checks that the backend works with the package versions of Pyodide.
+
 ## Code
 
 ```
@@ -89,7 +108,10 @@ backend/app/
   routing.py        travel times and the fallback estimate
   osm.py            real roads from OpenStreetMap
   models.py         the 12 tables
-frontend/src/       Stage.tsx (both screens), AccountPage.tsx (sign-in), Guest.tsx, Restaurant.tsx, Channel.tsx, RouteMap.tsx
+  admin.py          accounts and consent records
+  browser.py        runs the backend inside a web page
+frontend/src/       Stage.tsx (both screens), AccountPage.tsx (sign-in), Guest.tsx, Restaurant.tsx, Admin.tsx,
+                    Channel.tsx, RouteMap.tsx, server/ (the connection to the backend)
 ```
 
 Run the tests:
