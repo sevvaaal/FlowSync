@@ -13,6 +13,7 @@ export function Stage({ version }: { version: number }) {
   const start = useAction();
 
   const signIn = async () => {
+    setSessions(null);
     const [guest, staff] = await Promise.all([
       api<Session>("POST", "/demo/session/guest"),
       api<Session>("POST", "/demo/session/staff"),
@@ -50,7 +51,8 @@ export function Stage({ version }: { version: number }) {
         </main>
       )}
       <footer className="links">
-        One screen at a time: <a href="#/guest">Guest app</a> <a href="#/restaurant">Restaurant dashboard</a>
+        One screen at a time: <a href="#/guest">Guest app</a> <a href="#/restaurant">Restaurant dashboard</a> <a href="#/admin">Administrator</a>
+        <span className="note">Student project. All restaurants and guests are invented.</span>
       </footer>
     </>
   );

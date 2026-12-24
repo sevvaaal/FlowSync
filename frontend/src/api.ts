@@ -1,10 +1,11 @@
+import { listen, send } from "@server";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type SharingMode = "AUTO_SHARE" | "ASK_FIRST" | "PRIVATE";
 export type TransportMode = "DRIVE" | "TRANSIT" | "WALK";
 export type Slot = { slotId: string; time: string; remainingCapacity: number };
 export type Venue = { businessId: string; name: string; address: string; slots: Slot[] };
-export type Session = { token: string; role: string; userId: string; fullName: string; businessId: string | null };
+export type Session = { token: string; role: "GUEST" | "STAFF" | "ADMIN"; userId: string; fullName: string; businessId: string | null };
 export type LogLine = { id: string; time: string; status: "DELIVERED" | "FAILED"; message: string };
 
 export type Trip = {
@@ -63,6 +64,24 @@ export type AuditRecord = {
   detail: string;
 };
 
+export type Account = {
+  userId: string;
+  fullName: string;
+  email: string;
+  role: "GUEST" | "STAFF" | "ADMIN";
+  businessName: string | null;
+  active: boolean;
+};
+
+export type LoggedBooking = {
+  id: string;
+  guestName: string;
+  businessName: string;
+  scheduledTime: string;
+  sharingMode: SharingMode;
+  records: number;
+};
+
 export type DemoState = {
   now: string;
   speed: number;
@@ -86,23 +105,17 @@ export class ApiError extends Error {
 export const SIGNED_OUT = "flowsync:signed-out";
 
 export async function api<T>(method: string, path: string, token?: string, body?: unknown): Promise<T> {
-  let response: Response;
+  let answer;
   try {
-    response = await fetch(`/api/v1${path}`, {
-      method,
-      headers: {
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    answer = await send(method, `/api/v1${path}`, token, body === undefined ? undefined : JSON.stringify(body));
   } catch {
     throw new ApiError(0, "OFFLINE", "The FlowSync server is not answering. Is it still running?");
   }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    if (response.status === 401 && token) window.dispatchEvent(new Event(SIGNED_OUT));
-    throw new ApiError(response.status, data.code ?? "ERROR", data.message ?? "Something went wrong.", data.freeSlots);
+  const { status } = answer;
+  const data = (answer.body ?? {}) as Partial<{ code: string; message: string; freeSlots: Slot[] }>;
+  if (status < 200 || status > 299) {
+    if (status === 401 && token) window.dispatchEvent(new Event(SIGNED_OUT));
+    throw new ApiError(status, data.code ?? "ERROR", data.message ?? "Something went wrong.", data.freeSlots);
   }
   return data as T;
 }
@@ -110,25 +123,7 @@ export async function api<T>(method: string, path: string, token?: string, body?
 /** A counter that goes up whenever something changed on the server. */
 export function useLiveVersion(): number {
   const [version, setVersion] = useState(0);
-  useEffect(() => {
-    let socket: WebSocket;
-    let retry: ReturnType<typeof setTimeout>;
-    let closed = false;
-    const open = () => {
-      const scheme = location.protocol === "https:" ? "wss" : "ws";
-      socket = new WebSocket(`${scheme}://${location.host}/api/v1/live`);
-      socket.onmessage = () => setVersion((v) => v + 1);
-      socket.onclose = () => {
-        if (!closed) retry = setTimeout(open, 1000);
-      };
-    };
-    open();
-    return () => {
-      closed = true;
-      clearTimeout(retry);
-      socket.close();
-    };
-  }, []);
+  useEffect(() => listen(() => setVersion((v) => v + 1)), []);
   return version;
 }
 

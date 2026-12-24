@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { api, ApiError, type DemoState, type Session, SIGNED_OUT, useAction, useLive } from "./api";
+import { Admin } from "./Admin";
+import { api, type DemoState, type Session, SIGNED_OUT, useAction, useLive } from "./api";
 import { Guest } from "./Guest";
 import { Restaurant } from "./Restaurant";
 
-type Role = "GUEST" | "STAFF";
+type Role = "GUEST" | "STAFF" | "ADMIN";
 const PAGES = {
-  GUEST: { title: "Guest app", other: "This is a restaurant account.", link: "#/restaurant", linkText: "Go to the restaurant dashboard" },
-  STAFF: { title: "Restaurant dashboard", other: "This is a guest account.", link: "#/guest", linkText: "Go to the guest app" },
+  GUEST: { title: "Guest app", heading: "Sign in to book a table", link: "#/guest", demo: "guest" },
+  STAFF: { title: "Restaurant dashboard", heading: "Sign in as restaurant staff", link: "#/restaurant", demo: "staff" },
+  ADMIN: { title: "Administrator", heading: "Sign in as administrator", link: "#/admin", demo: "admin" },
 };
 
 /** The session lives in this browser tab only and ends when the tab closes. */
@@ -68,6 +70,8 @@ export function AccountPage({ role, version }: { role: Role; version: number }) 
           <SignIn role={role} ended={ended} onSession={setSession} />
         ) : role === "GUEST" ? (
           <section className="phone" aria-label="Guest app"><Guest session={session} version={version} /></section>
+        ) : role === "ADMIN" ? (
+          <Admin session={session} version={version} />
         ) : (
           <Restaurant session={session} version={version} />
         )}
@@ -82,18 +86,21 @@ function SignIn({ role, ended, onSession }: { role: Role; ended: boolean; onSess
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [otherRole, setOtherRole] = useState<Role | null>(null);
   const action = useAction();
   const page = PAGES[role];
+  const enterDemo = () =>
+    action.run(async () => onSession(await api<Session>("POST", `/demo/session/${page.demo}`)));
   const submit = () =>
     action.run(async () => {
+      setOtherRole(null);
       const session = isNew
         ? await api<Session>("POST", "/auth/register", undefined, { fullName: name.trim(), email: email.trim(), password })
         : await api<Session>("POST", "/auth/login", undefined, { email, password });
       if (session.role !== role) {
         void api("POST", "/auth/logout", session.token).catch(() => undefined);
-        throw session.role === "ADMIN"
-          ? new ApiError(403, "NO_SCREEN", "Administrator accounts have no screen in this demo.")
-          : new ApiError(403, "OTHER_ROLE", page.other);
+        setOtherRole(session.role);
+        return;
       }
       onSession(session);
     });
@@ -105,7 +112,7 @@ function SignIn({ role, ended, onSession }: { role: Role; ended: boolean; onSess
         void submit();
       }}
     >
-      <h2>{isNew ? "Create your account" : role === "GUEST" ? "Sign in to book a table" : "Sign in as restaurant staff"}</h2>
+      <h2>{isNew ? "Create your account" : page.heading}</h2>
       {ended && !action.error && <p role="status">Your session has ended. Please sign in again.</p>}
       {isNew && (
         <label>
@@ -124,12 +131,16 @@ function SignIn({ role, ended, onSession }: { role: Role; ended: boolean; onSess
           autoComplete={isNew ? "new-password" : "current-password"} onChange={(e) => setPassword(e.target.value)} />
       </label>
       {isNew && <p className="hint">At least 8 characters. This is a demo: do not use a password you use elsewhere.</p>}
-      {action.error && (
+      {action.error && <p className="error" role="alert">{action.error.message}</p>}
+      {otherRole && (
         <p className="error" role="alert">
-          {action.error.message} {action.error.code === "OTHER_ROLE" && <a href={page.link}>{page.linkText}</a>}
+          This account belongs on another page. <a href={PAGES[otherRole].link}>Go to {PAGES[otherRole].title}</a>
         </p>
       )}
       <button className="primary" disabled={action.busy}>{isNew ? "Create account" : "Sign in"}</button>
+      {!isNew && (
+        <button type="button" disabled={action.busy} onClick={enterDemo}>Use the demo account</button>
+      )}
       {role === "GUEST" && (
         <button type="button" className="quiet" onClick={() => { setIsNew(!isNew); action.clear(); }}>
           {isNew ? "I already have an account" : "Create an account"}

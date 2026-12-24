@@ -9,7 +9,8 @@
     "noUnusedLocals": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "paths": { "@server": ["./src/server/http.ts"] }
   },
   "include": ["src"]
 }

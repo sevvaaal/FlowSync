@@ -31,14 +31,22 @@ export function Channel({ session, version }: { session: Session; version: numbe
       )}
       <h3>Consent and sharing log</h3>
       {records.length === 0 && <p className="hint">Every consent change and every share is written here.</p>}
-      <ol>
-        {records.slice(0, 9).map((r) => (
-          <li key={r.recordId} className={r.event.toLowerCase()}>
-            <time>{r.changedAt}</time>
-            <span>{r.event === "ETA_SHARED" ? `Shared: ${r.detail}` : r.event === "BOOKING_CHANGED" ? `Booking changed: ${r.detail}` : r.detail}</span>
-          </li>
-        ))}
-      </ol>
+      <ConsentLog records={records.slice(0, 9)} />
     </section>
+  );
+}
+
+const PREFIX: Partial<Record<AuditRecord["event"], string>> = { ETA_SHARED: "Shared: ", BOOKING_CHANGED: "Booking changed: " };
+
+export function ConsentLog({ records }: { records: AuditRecord[] }) {
+  return (
+    <ol className="log">
+      {records.map((r) => (
+        <li key={r.recordId} className={r.event.toLowerCase()}>
+          <time>{r.changedAt}</time>
+          <span>{PREFIX[r.event]}{r.detail}</span>
+        </li>
+      ))}
+    </ol>
   );
 }

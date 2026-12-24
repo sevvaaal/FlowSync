@@ -99,7 +99,7 @@ main {
 .map .leaflet-bar a { color: var(--ink); }
 .route-text { margin-top: -8px; color: var(--soft); }
 .inbox { display: grid; gap: 8px; }
-.inbox li, .channel li { display: grid; grid-template-columns: 48px 1fr; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 0.9375rem; }
+.inbox li, .log li { display: grid; grid-template-columns: 48px 1fr; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 0.9375rem; }
 time { font-variant-numeric: tabular-nums; font-weight: 600; }
 
 /* Arrival ruler */
@@ -122,7 +122,7 @@ time { font-variant-numeric: tabular-nums; font-weight: 600; }
 .wire b { font-size: 1.75rem; line-height: 1.1; }
 .wire.on { border-style: solid; background: var(--sage); }
 .wire.on::before, .wire.on::after { border-top-style: solid; }
-.channel li.eta_shared span { font-weight: 600; }
+.log li.eta_shared span { font-weight: 600; }
 
 /* Sign-in pages */
 .links { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 24px 28px; max-width: 1640px; margin: 0 auto; }
@@ -133,6 +133,22 @@ a { color: inherit; text-underline-offset: 3px; }
 main.single { grid-template-columns: minmax(0, 1fr); max-width: 1040px; }
 main.single.narrow { max-width: 428px; }
 .sign-in { display: grid; gap: 16px; padding: 28px 22px; border: 1.5px solid var(--ink); border-radius: 24px; background: #fff; }
+.links .note { color: var(--soft); }
+.starting { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 460px; margin: 18vh auto; padding: 0 24px; }
+.starting progress { width: 100%; height: 12px; accent-color: var(--plum); }
+.admin { display: grid; gap: 40px; min-width: 0; }
+.admin section { display: grid; gap: 14px; min-width: 0; }
+.admin .records { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.admin .records ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.admin .records ul button { width: 100%; text-align: left; padding: 8px 12px; }
+.admin .records ul small { display: block; font-weight: 400; }
+.admin .scroll { overflow-x: auto; }
+.staff-form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.staff-form label, .search { display: grid; gap: 4px; font-weight: 600; font-size: 0.9375rem; }
+.staff-form input, .staff-form select, .search input { font-weight: 400; }
+.search { max-width: 380px; }
+tr.blocked td:not(:last-child) { color: var(--soft); text-decoration: line-through; }
+@media (max-width: 760px) { .admin .records { grid-template-columns: minmax(0, 1fr); } }
 .sign-in button.quiet { justify-self: start; padding: 0; }
 
 /* Restaurant */
