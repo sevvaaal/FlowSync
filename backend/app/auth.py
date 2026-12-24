@@ -1,5 +1,6 @@
 """Auth module: bcrypt passwords (cost 12), JWT tokens and roles."""
 
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
@@ -26,8 +27,8 @@ def verify_password(password: str, user: User | None) -> bool:
 
 
 def make_token(user: User, secret: str) -> str:
-    return jwt.encode({"sub": user.user_id, "role": user.role, "exp": datetime.now(UTC) + TOKEN_LIFETIME}, secret,
-                      algorithm="HS256")
+    return jwt.encode({"sub": user.user_id, "role": user.role, "jti": secrets.token_hex(8),
+                       "exp": datetime.now(UTC) + TOKEN_LIFETIME}, secret, algorithm="HS256")
 
 
 def session_json(user: User, secret: str) -> dict:
@@ -35,14 +36,21 @@ def session_json(user: User, secret: str) -> dict:
             "businessId": user.business_id}
 
 
-def current_user(request: Request) -> User:
+def read_token(request: Request) -> dict:
+    """The claims of a valid token that was not signed out."""
     platform = request.app.state.platform
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
     try:
         claims = jwt.decode(token if scheme.lower() == "bearer" else "", platform.secret, algorithms=["HS256"])
     except jwt.InvalidTokenError:
         raise ApiError(401, "UNAUTHORIZED", "Sign in to continue.") from None
-    with platform.session() as s:
+    if claims["jti"] in platform.signed_out:
+        raise ApiError(401, "UNAUTHORIZED", "Sign in to continue.")
+    return claims
+
+
+def current_user(request: Request, claims: dict = Depends(read_token)) -> User:
+    with request.app.state.platform.session() as s:
         user = s.get(User, claims["sub"])
     if user is None:
         raise ApiError(401, "UNAUTHORIZED", "Sign in to continue.")

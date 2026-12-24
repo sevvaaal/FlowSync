@@ -24,6 +24,7 @@ class Platform:
         self.maps = maps or SimulatedMapsAdapter()
         self.start = start
         self.secret = secrets.token_hex(32)
+        self.signed_out: set[str] = set()  # ids of tokens that were signed out
         self.step_lock = threading.RLock()
         self.version = 0
         self.speed = 0  # simulated seconds per real second; 0 means paused

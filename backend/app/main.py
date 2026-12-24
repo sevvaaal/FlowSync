@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 
-from .auth import current_user, hash_password, require, session_json, verify_password
+from .auth import current_user, hash_password, read_token, require, session_json, verify_password
 from .clock import hhmm
 from .errors import ApiError
 from .models import (AvailabilitySlot, Business, ConsentPreference, ConsentRecord, NotificationLog, Reservation, User,
@@ -208,6 +208,12 @@ def register(body: Register, p: Platform = Depends(get_platform)):
         s.flush()
         s.add(ConsentPreference(consent_id=new_id("cp"), user_id=user.user_id, updated_at=p.clock.now))
     return session_json(user, p.secret)
+
+
+@api.post("/auth/logout")
+def logout(claims: dict = Depends(read_token), p: Platform = Depends(get_platform)):
+    p.signed_out.add(claims["jti"])
+    return {"signedOut": True}
 
 
 @api.get("/businesses")
