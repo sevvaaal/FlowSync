@@ -2,7 +2,7 @@
 
 FlowSync connects a restaurant booking to the trip that leads to it. It tells the guest when to leave, follows the
 arrival time on the way, and tells the restaurant about a delay **only if the guest agreed to share it**. The guest's
-location is never shared or stored.
+location is never shown to the restaurant and never written to the database.
 
 This repository holds a working demo of the core flow.
 
@@ -38,13 +38,29 @@ itself when the guest or the restaurant has a new question to answer.
 
 | Real | Simulated |
 | --- | --- |
-| Booking with a lock per time slot, so the last seats are sold once | Maps and traffic (`SimulatedMapsAdapter`) |
+| Roads, distances and driving or walking times, from OpenStreetMap | Traffic, and the metro times |
+| Booking with a lock per time slot, so the last seats are sold once | The clock |
 | Delay detection, consent rules, retries, waiting-time rules | The guest's phone moving along the route |
 | Sign-in, roles, and access checks on every endpoint | Push messages (shown on screen, not sent) |
-| Consent and sharing log | The clock |
+| Consent and sharing log | The other three bookings of the evening |
 
 To run on one computer without setup, the demo uses SQLite instead of PostgreSQL, and one process instead of Redis and
-Celery. A real maps provider would be another `RouteProvider` in `backend/app/routing.py`.
+Celery.
+
+## Maps
+
+Routes come from the public [OSRM server](https://routing.openstreetmap.de/about.html) of FOSSGIS and the map from
+[OpenStreetMap](https://www.openstreetmap.org/copyright). Both are free and need no key. They are for light use only:
+FlowSync sends at most one route request per second, and only one per trip while the guest stays on the route.
+
+- OSRM knows empty roads, not live traffic. FlowSync multiplies its driving times by 1.5 for a normal evening. That
+  number is our assumption; change `EVERYDAY_TRAFFIC` in `backend/app/osm.py`.
+- OSRM receives the start point and the restaurant's position, without a name or a booking. FlowSync keeps routes in
+  memory for up to an hour.
+- Without internet the demo still works: it uses average speeds and marks the arrival time as approximate. To choose
+  this from the start, run `FLOWSYNC_MAPS=simulated ./start.sh`.
+- Another provider, such as Google Maps with live traffic, would be one more `RouteProvider`. Google requires its
+  routes to be shown on a Google map, so the map on the guest's screen would have to change too.
 
 The `/api/v1/demo/*` endpoints sign in without a password. They exist for the presentation only, so do not put this
 version on a public server.
@@ -57,8 +73,9 @@ backend/app/
   monitoring.py     follows trips and detects delays
   notifications.py  decides what may be shared, sends it, retries
   routing.py        travel times and the fallback estimate
+  osm.py            real roads from OpenStreetMap
   models.py         the 12 tables
-frontend/src/       Guest.tsx, Channel.tsx, Restaurant.tsx
+frontend/src/       Guest.tsx, RouteMap.tsx, Channel.tsx, Restaurant.tsx
 ```
 
 Run the tests:

@@ -19,6 +19,11 @@ command -v npm >/dev/null || { echo "FlowSync needs Node.js 22 or newer." >&2; e
 
 [ -d backend/.venv ] || "$PYTHON" -m venv backend/.venv
 backend/.venv/bin/pip install -q --disable-pip-version-check -r backend/requirements.txt
-(cd frontend && { [ -d node_modules ] || npm ci --silent; } && npm run build --silent)
+(
+  cd frontend
+  # Install again when the package list changed since the last time.
+  [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --silent
+  npm run build --silent
+)
 echo "FlowSync demo: http://localhost:$PORT"
 cd backend && exec .venv/bin/uvicorn app.main:create_app --factory --host 127.0.0.1 --port "$PORT" --log-level warning
