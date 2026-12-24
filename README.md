@@ -1,0 +1,70 @@
+# FlowSync demo
+
+FlowSync connects a restaurant booking to the trip that leads to it. It tells the guest when to leave, follows the
+arrival time on the way, and tells the restaurant about a delay **only if the guest agreed to share it**. The guest's
+location is never shared or stored.
+
+This repository holds a working demo of the core flow.
+
+## Run it
+
+You need Python 3.11 or newer and Node.js 22 or newer.
+
+```bash
+./start.sh
+```
+
+Then open <http://localhost:8000>. Every start, and the **Start over** button, begins with fresh sample data.
+
+## What you see
+
+| Left | Middle | Right |
+| --- | --- | --- |
+| The guest's app | Everything the restaurant receives, and the consent log | The restaurant's dashboard |
+
+The blue bar on top controls the demo: clock speed, traffic, and two failures you can switch on. The clock stops by
+itself when the guest or the restaurant has a new question to answer.
+
+## Four stories to show
+
+1. **Ask first.** Book with *Ask me*, run the clock at 120×, and switch traffic to *Heavy* after the guest leaves. The
+   guest sees the delay; the restaurant sees nothing. Choose *Share it*, and the restaurant can hold the table.
+2. **Private.** Do the same with *Private*. The guest is warned, and the restaurant still sees a normal booking.
+3. **New time.** Switch traffic to *Jam*. The restaurant offers another time, and the booking moves only if the guest accepts.
+4. **Failures.** *Maps API down* keeps the last arrival time and marks it as approximate. *Alerts blocked* makes the
+   alert fail: it is retried three times in 90 seconds, then the guest is told to call.
+
+## What is real and what is simulated
+
+| Real | Simulated |
+| --- | --- |
+| Booking with a lock per time slot, so the last seats are sold once | Maps and traffic (`SimulatedMapsAdapter`) |
+| Delay detection, consent rules, retries, waiting-time rules | The guest's phone moving along the route |
+| Sign-in, roles, and access checks on every endpoint | Push messages (shown on screen, not sent) |
+| Consent and sharing log | The clock |
+
+To run on one computer without setup, the demo uses SQLite instead of PostgreSQL, and one process instead of Redis and
+Celery. A real maps provider would be another `RouteProvider` in `backend/app/routing.py`.
+
+The `/api/v1/demo/*` endpoints sign in without a password. They exist for the presentation only, so do not put this
+version on a public server.
+
+## Code
+
+```
+backend/app/
+  reservations.py   booking, consent and restaurant decisions
+  monitoring.py     follows trips and detects delays
+  notifications.py  decides what may be shared, sends it, retries
+  routing.py        travel times and the fallback estimate
+  models.py         the 12 tables
+frontend/src/       Guest.tsx, Channel.tsx, Restaurant.tsx
+```
+
+Run the tests:
+
+```bash
+cd backend && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
+```
+
+While you work on the screens, run `npm run dev` in `frontend/` next to a running `./start.sh`.
