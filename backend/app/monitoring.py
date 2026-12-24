@@ -99,6 +99,12 @@ class MonitoringService:
         self.phones = phones
 
     def update_eta(self, s: Session, res: Reservation, origin: Point, departed: bool, now: datetime) -> Eta:
+        result = self.refresh_plan(s, res, origin, departed, now)
+        self.detector.evaluate_delay(s, res, now)
+        return result
+
+    def refresh_plan(self, s: Session, res: Reservation, origin: Point, departed: bool, now: datetime) -> Eta:
+        """A new ETA and departure time, without looking for a delay."""
         venue = venue_of(s, res)
         result = self.routing.calculate_eta(origin, (venue.latitude, venue.longitude), res.transport_mode, now,
                                             due_time(res), departed, res.adjusted_eta)
@@ -109,8 +115,14 @@ class MonitoringService:
         s.add(TrafficSnapshot(snapshot_id=new_id("t"), route_id=plan.route_id, captured_at=now,
                               congestion_level=result.congestion, predicted_delay_min=result.traffic_delay_min))
         res.adjusted_eta = result.eta
-        self.detector.evaluate_delay(s, res, now)
         return result
+
+    def booking_moved(self, s: Session, res: Reservation, now: datetime):
+        """The guest chose another time: plan the trip again. Before the
+        monitoring window nothing about the trip is evaluated or shared."""
+        phone = self.phones.get(res.reservation_id)
+        refresh = self.update_eta if now >= res.scheduled_time - WINDOW else self.refresh_plan
+        refresh(s, res, phone.position(), phone.departed, now)
 
     def step(self, s: Session, now: datetime):
         self.dispatcher.run_due(s, now)

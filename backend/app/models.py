@@ -91,7 +91,7 @@ class ConsentRecord(Base):
     __tablename__ = "consent_records"
     record_id: Mapped[str] = mapped_column(String, primary_key=True)
     reservation_id: Mapped[str] = mapped_column(ForeignKey("reservations.reservation_id"))
-    event: Mapped[str]  # CONSENT_SET, ETA_SHARED, STATUS_CHANGED
+    event: Mapped[str]  # CONSENT_SET, ETA_SHARED, STATUS_CHANGED, BOOKING_CHANGED
     sharing_mode: Mapped[str]
     changed_at: Mapped[datetime]
     shared_with: Mapped[str | None]

@@ -8,7 +8,7 @@ from .clock import hhmm
 from .errors import ApiError
 from .models import (ACTIVE, AvailabilitySlot, Business, DelayEvent, Reservation, RoutePlan, ScheduleOptimization,
                      TrafficSnapshot, User, new_id)
-from .monitoring import calm_status, due_time, open_delay
+from .monitoring import calm_status, due_time, latest_plan, open_delay
 from .notifications import audit, notify_guest
 from .routing import parse_point
 
@@ -60,17 +60,14 @@ class ReservationService:
                     raise ApiError(404, "NOT_FOUND", "This restaurant has no such slot.")
                 if slot.start_time <= now:
                     raise ApiError(409, "SLOT_PAST", "This time has already passed.")
-                if slot.remaining_capacity < party_size:
-                    near = timedelta(minutes=30)
-                    options = [x for x in free_slots(s, business_id, party_size, now, slot.start_time + near, 99)
-                               if x.start_time >= slot.start_time - near]
-                    raise ApiError(409, "SLOT_FULL", "Not enough seats left at this time.",
-                                   freeSlots=[slot_json(x) for x in options])
+                self._check_seats(s, slot, party_size, party_size, now)
                 venue = s.get(Business, business_id)
                 dest = (venue.latitude, venue.longitude)
             eta = self.p.routing.calculate_eta(start, dest, transport_mode, now, slot.start_time, departed=False)
             with self.p.session() as s:
                 slot = s.get(AvailabilitySlot, slot_id)
+                # A guest who accepts an offered time does not wait for the lock.
+                self._check_seats(s, slot, party_size, party_size, now)
                 slot.remaining_capacity -= party_size
                 res = Reservation(reservation_id=new_id("r"), user_id=user.user_id, slot_id=slot_id, status="CONFIRMED",
                                   scheduled_time=slot.start_time, party_size=party_size, adjusted_eta=eta.eta,
@@ -87,6 +84,66 @@ class ReservationService:
                 audit(s, res, now, "CONSENT_SET", f"Guest booked with “{MODE_NAMES[sharing_mode]}”")
                 self.p.phones.add(res.reservation_id, start, dest, transport_mode)
                 return res, eta
+
+    @staticmethod
+    def _check_seats(s, slot: AvailabilitySlot, needed: int, party_size: int, now):
+        """`needed` is how many more seats this slot must give."""
+        if slot.remaining_capacity >= needed:
+            return
+        near = timedelta(minutes=30)
+        options = [x for x in free_slots(s, slot.business_id, party_size, now, slot.start_time + near, 99)
+                   if x.start_time >= slot.start_time - near]
+        raise ApiError(409, "SLOT_FULL", "Not enough seats left at this time.",
+                       freeSlots=[slot_json(x) for x in options])
+
+    @staticmethod
+    def can_change(res: Reservation, now) -> bool:
+        return res.status in ACTIVE and now < res.scheduled_time
+
+    def change_booking(self, user: User, reservation_id: str, slot_id: str, party_size: int) -> dict:
+        """The guest edits the time or the party size (FR-03). Old seats are
+        given back and new ones taken in one transaction, so a failed change
+        leaves the booking as it was."""
+        with self.p.locks.hold(slot_id), self.p.session() as s:
+            now = self.p.clock.now
+            res = self.owned_by_guest(s, user, reservation_id)
+            old, new = res.slot, s.get(AvailabilitySlot, slot_id)
+            if new is None or new.business_id != old.business_id:
+                raise ApiError(404, "NOT_FOUND", "This restaurant has no such slot.")
+            if not self.can_change(res, now):
+                raise ApiError(409, "TOO_LATE", "The booked time has passed. Please call the restaurant.")
+            if new.start_time <= now:
+                raise ApiError(409, "SLOT_PAST", "This time has already passed.")
+            moved, changes = new is not old, []
+            self._check_seats(s, new, party_size - (0 if moved else res.party_size), party_size, now)
+            if moved:
+                changes.append(f"{hhmm(res.scheduled_time)} → {hhmm(new.start_time)}")
+            if party_size != res.party_size:
+                changes.append(f"{res.party_size} → {party_size} guests")
+            if changes:
+                old.remaining_capacity += res.party_size
+                new.remaining_capacity -= party_size
+                res.party_size = party_size
+                audit(s, res, now, "BOOKING_CHANGED", ", ".join(changes))
+                notify_guest(s, res, now, f"Booking changed: table for {party_size} at {hhmm(new.start_time)}.")
+            if moved:
+                self._move(s, res, new, now)
+            return {"reservationId": reservation_id, "status": res.status, "scheduledTime": hhmm(res.scheduled_time),
+                    "partySize": res.party_size, "departureAt": hhmm(latest_plan(s, reservation_id)
+                                                                     .recommended_departure)}
+
+    def _move(self, s, res: Reservation, slot: AvailabilitySlot, now):
+        """Everything that belonged to the old time ends with it: extra
+        minutes, open offers, the delay, and what was shared about it."""
+        res.slot, res.scheduled_time, res.hold_minutes, res.shared_eta = slot, slot.start_time, 0, None
+        for offer in self.open_proposals(s, res):
+            offer.accepted_by_user = False
+        s.flush()
+        delay = open_delay(s, res.reservation_id)
+        if delay:
+            self.p.detector.resolve(s, res, delay)
+        res.status = calm_status(s, res)
+        self.p.monitoring.booking_moved(s, res, now)
 
     def update_consent(self, user: User, reservation_id: str, mode: str):
         with self.p.session() as s:

@@ -53,6 +53,11 @@ class Booking(BaseModel):
     sharingMode: SharingMode
 
 
+class BookingChange(BaseModel):
+    slotId: str
+    partySize: int = Field(ge=1, le=12)
+
+
 class EtaRequest(BaseModel):
     reservationId: str
     origin: str
@@ -222,6 +227,12 @@ def my_reservations(user: User = Depends(guest_only), p: Platform = Depends(get_
         return {"now": hhmm(p.clock.now), "reservations": [guest_view(p, s, r) for r in rows]}
 
 
+@api.patch("/reservations/{reservation_id}")
+def change_booking(reservation_id: str, body: BookingChange, user: User = Depends(guest_only),
+                   p: Platform = Depends(get_platform)):
+    return p.reservations.change_booking(user, reservation_id, body.slotId, body.partySize)
+
+
 @api.post("/reservations/{reservation_id}/cancel")
 def cancel(reservation_id: str, user: User = Depends(guest_only), p: Platform = Depends(get_platform)):
     p.reservations.cancel(user, reservation_id)
@@ -273,7 +284,8 @@ def guest_view(p: Platform, s, res: Reservation) -> dict:
     offers = p.reservations.open_proposals(s, res)
     pending = delay is not None and delay.consent_state == "PENDING"
     return {
-        "id": res.reservation_id, "status": res.status, "scheduledTime": hhmm(res.scheduled_time),
+        "id": res.reservation_id, "businessId": venue.business_id, "slotId": res.slot_id,
+        "canChange": p.reservations.can_change(res, p.clock.now), "status": res.status, "scheduledTime": hhmm(res.scheduled_time),
         "currentEta": hhmm(res.adjusted_eta), "etaConfidence": plan.eta_confidence, "businessName": venue.name,
         "partySize": res.party_size, "tableHeldUntil": hhmm(due_time(res)),
         "graceMinutes": venue.default_grace_minutes, "delayMinutes": delay_minutes(res),
@@ -295,6 +307,9 @@ def venue_view(p: Platform, s, res: Reservation) -> dict:
     late = round((res.shared_eta - res.scheduled_time).total_seconds() / 60) if res.shared_eta else None
     active = res.status not in ("COMPLETED", "CANCELLED")
     offers = p.reservations.open_proposals(s, res)
+    change = s.scalar(select(ConsentRecord).where(ConsentRecord.reservation_id == res.reservation_id,
+                                                  ConsentRecord.event == "BOOKING_CHANGED")
+                      .order_by(text("consent_records.rowid DESC")).limit(1))
     slots = free_slots(s, res.slot.business_id, res.party_size, max(p.clock.now, res.scheduled_time)) if active else []
     return {
         "id": res.reservation_id, "guestName": res.user.full_name, "partySize": res.party_size,
@@ -305,6 +320,7 @@ def venue_view(p: Platform, s, res: Reservation) -> dict:
                   hhmm(delay.venue_alerted_at + timedelta(minutes=5)),
                   "graceRuleApplied": delay.grace_rule_applied} if alerted else None,
         "proposedTime": hhmm(offers[0].alternative_slot_time) if offers else None,
+        "guestChange": {"time": hhmm(change.changed_at), "detail": change.detail} if change else None,
         "freeSlots": [slot_json(x) for x in slots],
     }
 
