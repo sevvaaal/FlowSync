@@ -1,13 +1,17 @@
 """Single requirements that a flow test would not prove."""
 
 import sqlite3
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from tests.conftest import MASLAK
 
 
-def test_last_table_is_sold_once(demo):
-    demo.call("staff", "PATCH", "/businesses/b-moda/rules", defaultGraceMinutes=10, slotCapacity=12)
+def test_last_table_is_sold_once(demo, monkeypatch):
+    # A real maps API takes time to answer. Without the slot lock, all six
+    # requests would pass the seat check while the first one is waiting.
+    maps = demo.platform.routing.provider
+    monkeypatch.setattr(maps, "fetch_route", lambda *a: time.sleep(0.05) or maps.true_route(*a))
     with ThreadPoolExecutor(6) as pool:
         answers = list(pool.map(lambda _: demo.book(party=5), range(6)))
     codes = sorted(a.status_code for a in answers)
