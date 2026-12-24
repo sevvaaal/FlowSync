@@ -7,8 +7,8 @@ https://routing.openstreetmap.de/about.html
 
 import threading
 import time
-
-import httpx
+from collections.abc import Callable
+from typing import Any
 
 from .errors import ApiError
 from .geometry import Point, locate
@@ -21,11 +21,24 @@ EVERYDAY_TRAFFIC = 1.5
 MAX_SNAP_M = 2000  # farther than this from any road means there is no route
 
 
+GetJson = Callable[[str], tuple[int, Any]]  # url -> HTTP status and JSON body
+
+
+def http_get_json(url: str) -> tuple[int, Any]:
+    import httpx  # not needed when FlowSync runs in a web page
+
+    try:
+        response = httpx.get(url, timeout=4, headers={"User-Agent": "restaurant-route-demo/0.1"})
+        return response.status_code, response.json()
+    except (httpx.HTTPError, ValueError):
+        raise RouteUnavailable from None
+
+
 class OsmMapsAdapter(RouteProvider):
-    def __init__(self, base_url: str = "https://routing.openstreetmap.de", client: httpx.Client | None = None,
+    def __init__(self, base_url: str = "https://routing.openstreetmap.de", get_json: GetJson = http_get_json,
                  pause: float = 1.0):
         self.base_url = base_url.rstrip("/")
-        self.client = client or httpx.Client(timeout=4, headers={"User-Agent": "restaurant-route-demo/0.1"})
+        self.get_json = get_json
         self.pause = pause
         self.estimate = SimulatedMapsAdapter()
         self._lock = threading.Lock()
@@ -35,7 +48,7 @@ class OsmMapsAdapter(RouteProvider):
         if mode not in PROFILES:  # OSRM knows no metro timetable
             return self.estimate.fetch_route(origin, dest, mode)
         body = self._get(f"{self.base_url}/{PROFILES[mode]}/{origin[1]:.5f},{origin[0]:.5f};"
-                         f"{dest[1]:.5f},{dest[0]:.5f}")
+                         f"{dest[1]:.5f},{dest[0]:.5f}?overview=simplified&geometries=geojson")
         try:
             if body["code"] in ("NoRoute", "NoSegment") or any(w["distance"] > MAX_SNAP_M for w in body["waypoints"]):
                 raise ApiError(400, "NO_ROUTE", "No route found. Check the start point or the transport mode.")
@@ -50,13 +63,10 @@ class OsmMapsAdapter(RouteProvider):
         with self._lock:
             time.sleep(max(0.0, self._next_call - time.monotonic()))
             try:
-                response = self.client.get(url, params={"overview": "simplified", "geometries": "geojson"})
-                body = response.json()
-            except (httpx.HTTPError, ValueError):
-                raise RouteUnavailable from None
+                status, body = self.get_json(url)
             finally:
                 self._next_call = time.monotonic() + self.pause
-        if not isinstance(body, dict) or (response.status_code != 200 and body.get("code") not in
+        if not isinstance(body, dict) or (status != 200 and body.get("code") not in
                                           ("NoRoute", "NoSegment")):
             raise RouteUnavailable
         return {"waypoints": [], **body}

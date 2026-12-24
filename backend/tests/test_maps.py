@@ -1,6 +1,5 @@
 """The OpenStreetMap connection, without using the internet."""
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -23,21 +22,27 @@ class Server:
     def __init__(self, status=200, body=None):
         self.status, self.body, self.asked = status, ANSWER if body is None else body, []
 
-    def __call__(self, request: httpx.Request):
-        self.asked.append(request.url)
-        return httpx.Response(self.status, json=self.body)
+    def __call__(self, url: str):
+        self.asked.append(url)
+        return self.status, self.body
 
     def adapter(self):
-        return OsmMapsAdapter("https://maps.test", httpx.Client(transport=httpx.MockTransport(self)), pause=0)
+        return OsmMapsAdapter("https://maps.test", self, pause=0)
 
 
 def test_route_is_read_from_the_server():
     server = Server()
     route = server.adapter().fetch_route(HOME, VENUE, "DRIVE")
-    assert server.asked[0].path == "/routed-car/route/v1/driving/29.02500,41.10500;29.02600,40.98100"
+    assert server.asked[0].startswith(
+        "https://maps.test/routed-car/route/v1/driving/29.02500,41.10500;29.02600,40.98100?")
     assert (route.duration_min, route.source) == (30, "OSM")  # 20 min on empty roads
     assert BRIDGE in route.path and (route.path[0], route.path[-1]) == (HOME, VENUE)
     assert server.adapter().fetch_route(HOME, VENUE, "WALK").duration_min == 20
+
+
+def test_an_unreachable_server_counts_as_an_outage():
+    with pytest.raises(RouteUnavailable):
+        OsmMapsAdapter("http://127.0.0.1:9").fetch_route(HOME, VENUE, "DRIVE")
 
 
 def test_metro_is_an_estimate():
