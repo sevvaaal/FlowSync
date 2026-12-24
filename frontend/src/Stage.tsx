@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
-import { api, type DemoState, type Session, SIGNED_OUT, useAction, useLive, useLiveVersion } from "./api";
+import { api, type DemoState, type Session, SIGNED_OUT, useAction, useLive } from "./api";
 import { Channel } from "./Channel";
 import { Guest } from "./Guest";
 import { Restaurant } from "./Restaurant";
 
 type Pair = { guest: Session; staff: Session };
 
-export function App() {
-  const version = useLiveVersion();
+/** Both screens side by side, with the demo controls. Signs in by itself. */
+export function Stage({ version }: { version: number }) {
   const [sessions, setSessions] = useState<Pair | null>(null);
   const [run, setRun] = useState(0); // a new run starts all screens fresh
   const start = useAction();
@@ -49,6 +49,9 @@ export function App() {
           <Restaurant session={sessions.staff} version={version} />
         </main>
       )}
+      <footer className="links">
+        One screen at a time: <a href="#/guest">Guest app</a> <a href="#/restaurant">Restaurant dashboard</a>
+      </footer>
     </>
   );
 }

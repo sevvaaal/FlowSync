@@ -28,6 +28,7 @@ export function Restaurant({ session, version }: { session: Session; version: nu
           <tr><th>Time</th><th>Guest</th><th>Seats</th><th>Arrival</th><th>Status</th></tr>
         </thead>
         <tbody>
+          {bookings.length === 0 && <tr><td colSpan={5} className="muted">No bookings tonight.</td></tr>}
           {bookings.map((row) => (
             <tr key={row.id} className={row.status.toLowerCase()}>
               <td><b>{row.scheduledTime}</b></td>

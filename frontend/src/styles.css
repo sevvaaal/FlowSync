@@ -25,7 +25,7 @@ ol { list-style: none; }
 fieldset { border: 0; min-width: 0; }
 
 button, select, input { font: inherit; color: inherit; }
-button, select, input[type="number"] {
+button, select, input:not([type="checkbox"]) {
   min-height: 40px;
   border: 1.5px solid var(--ink);
   border-radius: 10px;
@@ -71,8 +71,8 @@ main {
 /* Guest app */
 .phone { border: 1.5px solid var(--ink); border-radius: 32px; overflow: hidden; background: #fff; min-height: 640px; }
 .booking { display: grid; gap: 16px; padding: 28px 22px; }
-.booking label, .change-form label, .rules label { display: grid; gap: 4px; font-weight: 600; font-size: 0.9375rem; }
-.booking select, .booking input, .change-form select, .change-form input { width: 100%; font-weight: 400; }
+.booking label, .change-form label, .sign-in label, .rules label { display: grid; gap: 4px; font-weight: 600; font-size: 0.9375rem; }
+.booking select, .booking input, .change-form select, .change-form input, .sign-in input { width: 100%; font-weight: 400; }
 .pair { display: grid; grid-template-columns: 1fr 96px; gap: 12px; }
 .choice legend { font-weight: 600; font-size: 0.9375rem; margin-bottom: 4px; }
 .choice div { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
@@ -123,6 +123,17 @@ time { font-variant-numeric: tabular-nums; font-weight: 600; }
 .wire.on { border-style: solid; background: var(--sage); }
 .wire.on::before, .wire.on::after { border-top-style: solid; }
 .channel li.eta_shared span { font-weight: 600; }
+
+/* Sign-in pages */
+.links { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 24px 28px; max-width: 1640px; margin: 0 auto; }
+.links.center { justify-content: center; }
+a { color: inherit; text-underline-offset: 3px; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 12px 24px; border-bottom: 1.5px solid var(--ink); background: var(--blue); }
+.bar .who { margin-left: auto; font-weight: 600; }
+main.single { grid-template-columns: minmax(0, 1fr); max-width: 1040px; }
+main.single.narrow { max-width: 428px; }
+.sign-in { display: grid; gap: 16px; padding: 28px 22px; border: 1.5px solid var(--ink); border-radius: 24px; background: #fff; }
+.sign-in button.quiet { justify-self: start; padding: 0; }
 
 /* Restaurant */
 .board { display: grid; gap: 18px; min-width: 0; }

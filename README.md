@@ -25,6 +25,18 @@ Then open <http://localhost:8000>. Every start, and the **Start over** button, b
 The blue bar on top controls the demo: clock speed, traffic, and two failures you can switch on. The clock stops by
 itself when the guest or the restaurant has a new question to answer.
 
+### Separate screens with sign-in
+
+The start page shows both screens and signs in by itself. To use them like real users, open them in two tabs:
+
+| Page | Demo account |
+| --- | --- |
+| <http://localhost:8000/#/guest> | `guest@flowsync.test`, or create an account |
+| <http://localhost:8000/#/restaurant> | `staff@flowsync.test` (Moda Sofrası) or `staff2@flowsync.test` (Karaköy Balıkhane) |
+
+All demo accounts share the password `DEMO_PASSWORD` in `backend/app/seed.py`. New accounts disappear with **Start over**.
+Control the clock and the traffic from the start page in a third tab.
+
 ## Five stories to show
 
 1. **Ask first.** Book with *Ask me*, run the clock at 120×, and switch traffic to *Heavy* after the guest leaves. The
@@ -77,7 +89,7 @@ backend/app/
   routing.py        travel times and the fallback estimate
   osm.py            real roads from OpenStreetMap
   models.py         the 12 tables
-frontend/src/       Guest.tsx, RouteMap.tsx, Channel.tsx, Restaurant.tsx
+frontend/src/       Stage.tsx (both screens), AccountPage.tsx (sign-in), Guest.tsx, Restaurant.tsx, Channel.tsx, RouteMap.tsx
 ```
 
 Run the tests:
