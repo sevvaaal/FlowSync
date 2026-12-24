@@ -66,7 +66,7 @@ def test_declined_delay_is_not_asked_again(demo):
 def test_private_delay_stays_with_the_guest(demo):
     rid = demo.booked("PRIVATE")
     demo.drive_into_jam(rid)
-    assert "late" in demo.guest(rid)["messages"][0]["message"]
+    assert any("late" in m["message"] for m in demo.guest(rid)["messages"])
     demo.minutes(10)
     row = demo.board(rid)
     assert (row["status"], row["eta"], row["alert"]) == ("CONFIRMED", None, None)

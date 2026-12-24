@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from .auth import get_platform, hash_password, require
-from .clock import hhmm
+from .clock import when
 from .errors import ApiError
 from .models import AvailabilitySlot, Business, ConsentRecord, Reservation, User, new_id
 
@@ -83,5 +83,5 @@ def list_bookings(_: User = Depends(admin_only), p=Depends(get_platform)):
                          .join(Business, Business.business_id == AvailabilitySlot.business_id)
                          .order_by(Reservation.scheduled_time, User.full_name))
         return {"bookings": [{"id": r.reservation_id, "guestName": guest, "businessName": venue,
-                              "scheduledTime": hhmm(r.scheduled_time), "sharingMode": r.sharing_mode,
+                              "scheduledTime": when(r.scheduled_time, p.clock.now), "sharingMode": r.sharing_mode,
                               "records": count} for r, guest, venue, count in rows]}

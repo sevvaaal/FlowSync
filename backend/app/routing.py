@@ -20,12 +20,24 @@ class RouteUnavailable(Exception):
 
 
 @dataclass(frozen=True)
+class Detour:
+    """What makes an alternative route different: one spot it passes. It
+    belongs to the guest's phone, which sends it along with its position."""
+
+    name: str
+    point: Point
+    bearing: int | None = None  # the driving direction there, for a bridge
+    passed: bool = False
+
+
+@dataclass(frozen=True)
 class Route:
     duration_min: float
     congestion: str
     traffic_delay_min: float
     path: Path = ()
     source: str = "ESTIMATE"  # or "OSM": real roads
+    detour: Detour | None = None
 
     def after(self, share: float) -> "Route":
         """The rest of the route once `share` (0 to 1) of it is done."""
@@ -59,12 +71,17 @@ def road_km(a: Point, b: Point) -> float:
 
 class RouteProvider(ABC):
     @abstractmethod
-    def fetch_route(self, origin: Point, dest: Point, mode: str) -> Route: ...
+    def fetch_route(self, origin: Point, dest: Point, mode: str, detour: Detour | None = None) -> Route: ...
+
+    def fetch_alternative(self, origin: Point, dest: Point, mode: str) -> Route | None:
+        """Another road to the same place, if there is one (FR-13)."""
+        return None
 
 
 @dataclass
 class World:
-    """What the demo operator controls: the traffic and which services are down."""
+    """What the demo operator controls: the traffic and which services are
+    down. The traffic is on the usual road; an alternative road is free."""
 
     traffic: str = "CLEAR"
     maps_down: bool = False
@@ -75,8 +92,17 @@ class SimulatedMapsAdapter(RouteProvider):
     """Stands in for the maps API when there is no internet, and in the tests:
     average speed over the straight line."""
 
-    def fetch_route(self, origin: Point, dest: Point, mode: str) -> Route:
-        return Route(road_km(origin, dest) / SPEED_KMH[mode] * 60, "CLEAR", 0, (origin, dest))
+    def fetch_route(self, origin: Point, dest: Point, mode: str, detour: Detour | None = None) -> Route:
+        path = (origin, detour.point, dest) if detour and not detour.passed else (origin, dest)
+        km = sum(road_km(a, b) for a, b in zip(path, path[1:]))
+        return Route(km / SPEED_KMH[mode] * 60, "CLEAR", 0, path, detour=detour)
+
+    def fetch_alternative(self, origin: Point, dest: Point, mode: str) -> Route | None:
+        if mode != "DRIVE" or distance_km(origin, dest) < 2:
+            return None
+        aside = ((origin[0] + dest[0]) / 2 + (dest[1] - origin[1]) / 4,
+                 (origin[1] + dest[1]) / 2 - (dest[0] - origin[0]) / 4)
+        return self.fetch_route(origin, dest, mode, Detour("another road", aside))
 
 
 class DemoConditions(RouteProvider):
@@ -87,21 +113,25 @@ class DemoConditions(RouteProvider):
         self.maps = maps
         self.world = world
 
-    def fetch_route(self, origin: Point, dest: Point, mode: str) -> Route:
+    def fetch_route(self, origin: Point, dest: Point, mode: str, detour: Detour | None = None) -> Route:
         if self.world.maps_down:
             raise RouteUnavailable
-        return self._with_traffic(self.maps.fetch_route(origin, dest, mode), mode)
+        return self.with_traffic(self.maps.fetch_route(origin, dest, mode, detour), mode)
 
-    def true_route(self, origin: Point, dest: Point, mode: str) -> Route:
-        """What happens on the road, whether or not the maps API answers."""
+    def fetch_alternative(self, origin: Point, dest: Point, mode: str) -> Route | None:
+        if self.world.maps_down:
+            raise RouteUnavailable
+        return self.maps.fetch_alternative(origin, dest, mode)
+
+    def empty_road(self, origin: Point, dest: Point, mode: str) -> Route:
+        """The road itself, whether or not the maps API answers."""
         try:
-            route = self.maps.fetch_route(origin, dest, mode)
+            return self.maps.fetch_route(origin, dest, mode)
         except RouteUnavailable:
-            route = SimulatedMapsAdapter().fetch_route(origin, dest, mode)
-        return self._with_traffic(route, mode)
+            return SimulatedMapsAdapter().fetch_route(origin, dest, mode)
 
-    def _with_traffic(self, route: Route, mode: str) -> Route:
-        level = self.world.traffic if mode == "DRIVE" else "CLEAR"
+    def with_traffic(self, route: Route, mode: str) -> Route:
+        level = self.world.traffic if mode == "DRIVE" and route.detour is None else "CLEAR"
         extra = route.duration_min * (TRAFFIC[level] - 1)
         return replace(route, duration_min=route.duration_min + extra, congestion=level, traffic_delay_min=extra)
 
@@ -109,7 +139,7 @@ class DemoConditions(RouteProvider):
 class FallbackEtaEstimator(RouteProvider):
     """Historical average speed, used when the maps API is down (FR-06)."""
 
-    def fetch_route(self, origin: Point, dest: Point, mode: str) -> Route:
+    def fetch_route(self, origin: Point, dest: Point, mode: str, detour: Detour | None = None) -> Route:
         return Route(road_km(origin, dest) / SPEED_KMH[mode] * 60 * 1.15, "UNKNOWN", 0)
 
 
@@ -119,16 +149,19 @@ class RoutingService:
         self.fallback = fallback
 
     def calculate_eta(self, origin: Point, dest: Point, mode: str, now: datetime, target: datetime,
-                      departed: bool, last_eta: datetime | None = None) -> Eta:
+                      departed: bool, last_eta: datetime | None = None, detour: Detour | None = None) -> Eta:
         """`target` is the time the guest should arrive. A guest who has not
         left yet is expected to leave at the recommended time, or now if that
         time has passed. The coordinates are used here and then dropped."""
         if road_km(origin, dest) > 300:
             raise ApiError(400, "NO_ROUTE", "No route found. Check the start point or the transport mode.")
         try:
-            route, confidence = self.provider.fetch_route(origin, dest, mode), "HIGH"
+            route, confidence = self.provider.fetch_route(origin, dest, mode, detour), "HIGH"
         except RouteUnavailable:
             route, confidence = self.fallback.fetch_route(origin, dest, mode), "LOW"
+        if target.date() > now.date():  # today's traffic says nothing about another day
+            route = replace(route, duration_min=route.duration_min - route.traffic_delay_min, traffic_delay_min=0,
+                            congestion="CLEAR")
         travel = timedelta(minutes=round(route.duration_min) + VENUE_BUFFER_MIN)
         departure = now if departed else max(now, target - travel)
         eta = departure + travel

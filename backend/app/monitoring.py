@@ -7,14 +7,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .clock import hhmm
-from .models import (ACTIVE, Business, DelayEvent, Reservation, RoutePlan, ScheduleOptimization, TrafficSnapshot,
+from .models import (ACTIVE, AvailabilitySlot, Business, DelayEvent, Reservation, RoutePlan, ScheduleOptimization, TrafficSnapshot,
                      new_id)
-from .notifications import (DelayObserver, VenueDispatcher, audit, may_share, notify_guest, share_eta)
-from .routing import Eta, Point, RoutingService
+from .notifications import (PROMPT_TIMEOUT, DelayObserver, VenueDispatcher, audit, may_share, notify_guest, share_eta)
+from .routing import VENUE_BUFFER_MIN, Eta, Point, Route, RouteUnavailable, RoutingService
 
 WINDOW = timedelta(minutes=90)
 REALERT = timedelta(minutes=5)  # FR-09
 STAFF_RESPONSE = timedelta(minutes=5)  # UC-08, 3c
+WORTH_IT = timedelta(minutes=5)  # an alternative route must save at least this
 
 
 def open_delay(s: Session, reservation_id: str) -> DelayEvent | None:
@@ -23,7 +24,17 @@ def open_delay(s: Session, reservation_id: str) -> DelayEvent | None:
 
 
 def latest_plan(s: Session, reservation_id: str) -> RoutePlan:
-    return s.scalar(select(RoutePlan).where(RoutePlan.reservation_id == reservation_id))
+    return s.scalar(select(RoutePlan).where(RoutePlan.reservation_id == reservation_id,
+                                              RoutePlan.state == "ACTIVE"))
+
+
+def route_offer(s: Session, reservation_id: str) -> RoutePlan | None:
+    return s.scalar(select(RoutePlan).where(RoutePlan.reservation_id == reservation_id,
+                                              RoutePlan.state == "SUGGESTED"))
+
+
+def arrival(plan: RoutePlan) -> datetime:
+    return plan.recommended_departure + timedelta(minutes=plan.estimated_duration_min + VENUE_BUFFER_MIN)
 
 
 def due_time(res: Reservation) -> datetime:
@@ -35,13 +46,22 @@ def calm_status(s: Session, res: Reservation) -> str:
     """The status of a booking that has no open delay."""
     if res.hold_minutes:
         return "DELAY_HOLD"
-    moved = s.scalar(select(ScheduleOptimization).where(
-        ScheduleOptimization.reservation_id == res.reservation_id, ScheduleOptimization.accepted_by_user.is_(True)))
+    moved = s.scalar(select(ScheduleOptimization).join(AvailabilitySlot).where(
+        ScheduleOptimization.reservation_id == res.reservation_id, ScheduleOptimization.accepted_by_user.is_(True),
+        ScheduleOptimization.accepted_by_business.is_(True),
+        AvailabilitySlot.business_id == res.slot.business_id).limit(1))
     return "RESCHEDULED" if moved else "CONFIRMED"
 
 
 def venue_of(s: Session, res: Reservation) -> Business:
     return s.get(Business, res.slot.business_id)
+
+
+def time_requests(s: Session, res: Reservation) -> list[ScheduleOptimization]:
+    """New times the guest asked for and the restaurant has not answered."""
+    return list(s.scalars(select(ScheduleOptimization).where(
+        ScheduleOptimization.reservation_id == res.reservation_id, ScheduleOptimization.accepted_by_user.is_(True),
+        ScheduleOptimization.accepted_by_business.is_(None))))
 
 
 class DelayDetectorService:
@@ -52,9 +72,16 @@ class DelayDetectorService:
     def resolve(self, s: Session, res: Reservation, delay: DelayEvent):
         delay.is_resolved = True
         self.dispatcher.cancel(delay.delay_id)
+        # What the guest was asked, or asked for, because of this delay.
+        if offer := route_offer(s, res.reservation_id):
+            offer.state = "EXPIRED"
+        for request in time_requests(s, res):
+            request.accepted_by_business = False
         res.status = calm_status(s, res)
 
-    def evaluate_delay(self, s: Session, res: Reservation, now: datetime):
+    def evaluate_delay(self, s: Session, res: Reservation, now: datetime) -> DelayEvent | None:
+        """Returns the delay if the guest was alerted about it just now."""
+        alerted = None
         grace = timedelta(minutes=venue_of(s, res).default_grace_minutes)
         late = res.adjusted_eta > due_time(res) + grace
         delay = open_delay(s, res.reservation_id)
@@ -74,6 +101,7 @@ class DelayDetectorService:
                 delay.last_alert_eta = res.adjusted_eta
                 s.flush()
                 self.notify_observers(s, res, delay, now)
+                alerted = delay
         elif delay:
             self.resolve(s, res, delay)
             notify_guest(s, res, now, f"Good news: you should arrive at {hhmm(res.adjusted_eta)}, "
@@ -85,6 +113,7 @@ class DelayDetectorService:
                 share_eta(s, res, now)
         elif delay.venue_alerted_at and may_share(res, delay):
             share_eta(s, res, now)
+        return alerted
 
     def notify_observers(self, s: Session, res: Reservation, delay: DelayEvent, now: datetime):
         for observer in self.observers:
@@ -100,14 +129,43 @@ class MonitoringService:
 
     def update_eta(self, s: Session, res: Reservation, origin: Point, departed: bool, now: datetime) -> Eta:
         result = self.refresh_plan(s, res, origin, departed, now)
-        self.detector.evaluate_delay(s, res, now)
+        if delay := self.detector.evaluate_delay(s, res, now):
+            self._suggest_route(s, res, delay, origin, now)
         return result
+
+    def faster_route(self, res: Reservation, origin: Point, dest: Point, now: datetime) -> Route | None:
+        """Another road that saves enough time (FR-13)."""
+        try:
+            road = self.routing.provider.fetch_alternative(origin, dest, res.transport_mode)
+        except RouteUnavailable:
+            return None
+        travel = timedelta(minutes=round(road.duration_min) + VENUE_BUFFER_MIN) if road else None
+        return road if road and res.adjusted_eta - (now + travel) >= WORTH_IT else None
+
+    def _suggest_route(self, s: Session, res: Reservation, delay: DelayEvent, origin: Point, now: datetime):
+        phone, rid = self.phones.get(res.reservation_id), res.reservation_id
+        declined = s.scalar(select(RoutePlan).where(RoutePlan.delay_id == delay.delay_id,
+                                                    RoutePlan.state == "DECLINED").limit(1))
+        if not phone or phone.detour() or declined or route_offer(s, rid):
+            return
+        venue = venue_of(s, res)
+        road = self.faster_route(res, origin, (venue.latitude, venue.longitude), now)
+        if not road:
+            return
+        phone.offer = road
+        plan = RoutePlan(route_id=new_id("p"), reservation_id=rid, recommended_departure=now.replace(second=0),
+                         estimated_duration_min=round(road.duration_min), eta_confidence="HIGH", state="SUGGESTED",
+                         delay_id=delay.delay_id, expires_at=now + PROMPT_TIMEOUT)
+        s.add(plan)
+        notify_guest(s, res, now, f"Faster route over {road.detour.name}: arrive at {hhmm(arrival(plan))} instead of "
+                                  f"{hhmm(res.adjusted_eta)}.", delay)
 
     def refresh_plan(self, s: Session, res: Reservation, origin: Point, departed: bool, now: datetime) -> Eta:
         """A new ETA and departure time, without looking for a delay."""
         venue = venue_of(s, res)
+        phone = self.phones.get(res.reservation_id)
         result = self.routing.calculate_eta(origin, (venue.latitude, venue.longitude), res.transport_mode, now,
-                                            due_time(res), departed, res.adjusted_eta)
+                                            due_time(res), departed, res.adjusted_eta, phone and phone.detour())
         plan = latest_plan(s, res.reservation_id)
         plan.recommended_departure = result.departure
         plan.estimated_duration_min = result.duration_min
@@ -127,6 +185,8 @@ class MonitoringService:
     def step(self, s: Session, now: datetime):
         self.dispatcher.run_due(s, now)
         self._expire_prompts(s, now)
+        for offer in s.scalars(select(RoutePlan).where(RoutePlan.state == "SUGGESTED", RoutePlan.expires_at <= now)):
+            offer.state = "EXPIRED"
         for res in s.scalars(select(Reservation).where(Reservation.status.in_(ACTIVE))).all():
             phone = self.phones.get(res.reservation_id)
             if phone is None:

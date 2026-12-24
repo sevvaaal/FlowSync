@@ -1,5 +1,9 @@
 """The OpenStreetMap connection, without using the internet."""
 
+import asyncio
+import time
+from dataclasses import replace
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -119,7 +123,62 @@ def test_a_whole_trip_on_real_roads(tmp_path, start):
     assert demo.guest(rid)["departureAt"] == "19:25"
     demo.drive_into_jam(rid)
     demo.until(lambda: demo.guest(rid)["status"] == "COMPLETED")
-    assert len(server.asked) == asked + 1
+    # One request for the trip, two to look for another road during the delay.
+    assert len(server.asked) <= asked + 3 * len([m for m in demo.guest(rid)["messages"] if "late" in m["message"]])
+
+
+def test_guest_positions_are_forgotten_within_a_minute():
+    clock, server = [100.0], Server()
+    maps = RememberedRoutes(server.adapter(), now=lambda: clock[0])
+    maps.fetch_route(HOME, VENUE, "DRIVE")
+    maps.fetch_alternative(HOME, VENUE, "DRIVE")
+    clock[0] += 54
+    maps.fetch_route(HOME, VENUE, "DRIVE")  # reading does not extend the time
+    maps.forget_old()
+    assert maps._routes
+    clock[0] += 5
+    maps.forget_old()
+    assert maps._routes == {}
+
+
+def test_the_worker_forgets_positions_while_the_clock_is_paused(tmp_path, start):
+    demo = osm_demo(tmp_path, start, Server())
+    maps = demo.platform.maps
+    assert maps._routes
+    maps.now = lambda: time.monotonic() + 60
+
+    async def run():
+        worker = asyncio.create_task(demo.platform.run_worker())
+        await asyncio.sleep(0.2)
+        worker.cancel()
+
+    asyncio.run(run())
+    assert maps._routes == {}
+
+
+def test_the_other_bridge_is_the_alternative():
+    server = Server()
+    route = server.adapter().fetch_alternative(HOME, VENUE, "DRIVE")
+    assert "alternatives=true" in server.asked[0]
+    assert ";29.06130,41.09120;" in server.asked[1] and "bearings=;117,45;" in server.asked[1]
+    assert route.detour.name == "the Fatih Sultan Mehmet Bridge"
+    server.adapter().fetch_route(BRIDGE, VENUE, "DRIVE", replace(route.detour, passed=True))
+    assert server.asked[2].count(";") == 1  # the bridge is behind the guest
+    back = {**ANSWER, "routes": [{"duration": 1200, "geometry": {"coordinates": [
+        [p[1], p[0]] for p in (VENUE, BRIDGE, HOME)]}}]}
+    server = Server(body=back)
+    server.adapter().fetch_alternative(VENUE, HOME, "DRIVE")
+    assert "bearings=;297,45;" in server.asked[1]
+
+
+def test_a_second_route_from_the_server_comes_first():
+    around = (41.04, 29.10)
+    second = {"duration": 1500, "geometry": {"coordinates": [[p[1], p[0]] for p in (HOME, around, VENUE)]}}
+    server = Server(body={**ANSWER, "routes": [*ANSWER["routes"], second]})
+    route = server.adapter().fetch_alternative(HOME, VENUE, "DRIVE")
+    assert len(server.asked) == 1 and around in route.path
+    assert abs(route.detour.point[1] - 29.10) < 0.02
+    assert server.adapter().fetch_alternative(HOME, VENUE, "WALK") is None
 
 
 def test_only_the_guest_sees_the_route(demo):

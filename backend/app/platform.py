@@ -9,7 +9,7 @@ from sqlalchemy import or_, select
 
 from .clock import SimClock
 from .locks import SlotLocks
-from .models import ACTIVE, DelayEvent, Reservation, make_session_factory
+from .models import ACTIVE, DelayEvent, Reservation, RoutePlan, ScheduleOptimization, make_session_factory
 from .monitoring import DelayDetectorService, MonitoringService
 from .notifications import GuestAlertObserver, SimulatedGateway, VenueAlertObserver, VenueDispatcher
 from .phones import Phones
@@ -67,6 +67,10 @@ class Platform:
                     .join(Reservation, Reservation.reservation_id == DelayEvent.reservation_id)
                     .where(DelayEvent.is_resolved.is_(False), Reservation.status.in_(ACTIVE),
                            or_(DelayEvent.consent_state == "PENDING", DelayEvent.venue_alerted_at.is_not(None))))}
+                waiting |= {(x,) for x in s.scalars(select(RoutePlan.route_id).where(RoutePlan.state == "SUGGESTED"))}
+                waiting |= {(x,) for x in s.scalars(select(ScheduleOptimization.opt_id).where(or_(
+                    ScheduleOptimization.accepted_by_user.is_(None),
+                    ScheduleOptimization.accepted_by_business.is_(None))))}
             new_question = bool(waiting - self.waiting)
             self.waiting = waiting
             self.version += 1
@@ -74,6 +78,8 @@ class Platform:
 
     async def run_worker(self):
         while True:
+            if hasattr(self.maps, "forget_old"):
+                self.maps.forget_old()  # no guest position stays for 60 seconds (NFR-03)
             if not self.speed:
                 await asyncio.sleep(0.1)
                 continue

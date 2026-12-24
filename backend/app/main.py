@@ -5,7 +5,8 @@ import asyncio
 import os
 import tempfile
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import date as Day
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -19,11 +20,11 @@ from sqlalchemy import func, select, text
 from . import admin
 from .admin import Register
 from .auth import current_user, get_platform, hash_password, read_token, require, session_json, verify_password
-from .clock import hhmm
+from .clock import day_name, hhmm
 from .errors import ApiError
 from .models import (AvailabilitySlot, Business, ConsentPreference, ConsentRecord, NotificationLog, Reservation, User,
                      new_id)
-from .monitoring import due_time, latest_plan, open_delay
+from .monitoring import arrival, due_time, latest_plan, open_delay, route_offer, time_requests
 from .notifications import delay_minutes
 from .osm import OsmMapsAdapter, RememberedRoutes
 from .platform import Platform
@@ -73,8 +74,12 @@ class Answer(BaseModel):
 
 
 class StatusChange(BaseModel):
-    action: Literal["HOLD_15", "HOLD_30", "PROPOSE_SLOT", "RELEASE"]
+    action: Literal["HOLD_15", "HOLD_30", "PROPOSE_SLOT", "ACCEPT_TIME", "DECLINE_TIME", "RELEASE"]
     newSlotId: str | None = None
+
+
+class TimeRequest(BaseModel):
+    slotId: str
 
 
 class Rules(BaseModel):
@@ -149,18 +154,20 @@ def consent_decision(delay_id: str, body: Decision, user: User = Depends(guest_o
 
 
 @api.get("/businesses/{business_id}/dashboard")
-def dashboard(business_id: str, date: str | None = None, user: User = Depends(staff_only),
+def dashboard(business_id: str, date: Day | None = None, user: User = Depends(staff_only),
               p: Platform = Depends(get_platform)):
     own_venue(user, business_id)
+    day = date or p.clock.now.date()
     with p.session() as s:
         venue = s.get(Business, business_id)
         rows = s.scalars(select(Reservation).join(AvailabilitySlot)
-                         .where(AvailabilitySlot.business_id == business_id).order_by(Reservation.scheduled_time))
-        return {"now": hhmm(p.clock.now), "date": p.clock.now.date().isoformat(),
+                         .where(AvailabilitySlot.business_id == business_id,
+                                Reservation.scheduled_time.between(*whole_day(day)))
+                         .order_by(Reservation.scheduled_time))
+        return {"now": hhmm(p.clock.now), "date": day.isoformat(), "days": open_days(p, s, whole_day(p.clock.now.date())[0]),
                 "business": {"businessId": business_id, "name": venue.name,
                              "defaultGraceMinutes": venue.default_grace_minutes, "slotCapacity": venue.slot_capacity},
-                "bookings": [venue_view(p, s, r) for r in rows
-                             if date in (None, r.scheduled_time.date().isoformat())]}
+                "bookings": [venue_view(p, s, r) for r in rows]}
 
 
 @api.patch("/reservations/{reservation_id}/status")
@@ -209,11 +216,13 @@ def logout(claims: dict = Depends(read_token), p: Platform = Depends(get_platfor
 
 
 @api.get("/businesses")
-def list_businesses(_: User = Depends(current_user), p: Platform = Depends(get_platform)):
+def list_businesses(date: Day | None = None, _: User = Depends(current_user), p: Platform = Depends(get_platform)):
+    """The restaurants with their free times on one day."""
+    start, end = whole_day(date or p.clock.now.date())
     with p.session() as s:
-        return {"now": hhmm(p.clock.now), "businesses": [
+        return {"now": hhmm(p.clock.now), "date": start.date().isoformat(), "days": open_days(p, s, p.clock.now), "businesses": [
             {"businessId": b.business_id, "name": b.name, "address": b.address,
-             "slots": [slot_json(x) for x in free_slots(s, b.business_id, 0, p.clock.now, limit=99)]}
+             "slots": [slot_json(x) for x in free_slots(s, b.business_id, 0, max(p.clock.now, start), end, 99)]}
             for b in s.scalars(select(Business))]}
 
 
@@ -265,6 +274,33 @@ def trip_route(reservation_id: str, user: User = Depends(guest_only), p: Platfor
         return {"path": route.path, "source": route.source}
 
 
+@api.post("/reservations/{reservation_id}/route-answer")
+def route_answer(reservation_id: str, body: Answer, user: User = Depends(guest_only),
+                 p: Platform = Depends(get_platform)):
+    return p.reservations.answer_route(user, reservation_id, body.accepted)
+
+
+@api.post("/reservations/{reservation_id}/time-request", status_code=201)
+def time_request(reservation_id: str, body: TimeRequest, user: User = Depends(guest_only),
+                 p: Platform = Depends(get_platform)):
+    return p.reservations.request_time(user, reservation_id, body.slotId)
+
+
+def whole_day(day: Day) -> tuple[datetime, datetime]:
+    return datetime.combine(day, time.min), datetime.combine(day, time.max)
+
+
+def day_json(p: Platform, day: Day) -> dict:
+    return {"date": day.isoformat(), "label": "Today" if day == p.clock.now.date() else day_name(day)}
+
+
+def open_days(p: Platform, s, since: datetime) -> list[dict]:
+    """The days with times to book after `since`."""
+    days = s.scalars(select(func.date(AvailabilitySlot.start_time)).where(AvailabilitySlot.start_time > since)
+                     .distinct().order_by(text("1")))
+    return [day_json(p, Day.fromisoformat(d)) for d in days]
+
+
 def own_venue(user: User, business_id: str):
     if user.business_id != business_id:
         raise ApiError(403, "FORBIDDEN", "This restaurant is not yours.")
@@ -281,10 +317,11 @@ def guest_view(p: Platform, s, res: Reservation) -> dict:
                      .order_by(text("notification_logs.rowid DESC"))).all()
     offers = p.reservations.open_proposals(s, res)
     pending = delay is not None and delay.consent_state == "PENDING"
+    road, asked = route_offer(s, res.reservation_id), time_requests(s, res)
     return {
         "id": res.reservation_id, "businessId": venue.business_id, "slotId": res.slot_id,
         "canChange": p.reservations.can_change(res, p.clock.now), "status": res.status, "scheduledTime": hhmm(res.scheduled_time),
-        "currentEta": hhmm(res.adjusted_eta), "etaConfidence": plan.eta_confidence, "businessName": venue.name,
+        "day": day_json(p, res.scheduled_time.date()), "currentEta": hhmm(res.adjusted_eta), "etaConfidence": plan.eta_confidence, "businessName": venue.name,
         "partySize": res.party_size, "tableHeldUntil": hhmm(due_time(res)),
         "graceMinutes": venue.default_grace_minutes, "delayMinutes": delay_minutes(res),
         "departureAt": hhmm(plan.recommended_departure), "durationMin": plan.estimated_duration_min,
@@ -293,6 +330,11 @@ def guest_view(p: Platform, s, res: Reservation) -> dict:
         "progress": round(phone.progress, 3) if phone else 0,
         "consentPrompt": {"delayId": delay.delay_id, "expiresAt": hhmm(delay.prompt_expires_at)} if pending else None,
         "proposal": {"time": hhmm(offers[0].alternative_slot_time)} if offers else None,
+        "routeId": plan.route_id, "via": phone.road().detour.name if phone and phone.road().detour else None,
+        "routeOffer": {"via": phone.offer.detour.name, "eta": hhmm(arrival(road)),
+                       "expiresAt": hhmm(road.expires_at)} if road and phone and phone.offer else None,
+        "timeOptions": [slot_json(x) for x in p.reservations.time_options(s, res, p.clock.now)],
+        "requestedTime": hhmm(asked[0].alternative_slot_time) if asked else None,
         "messages": [log_json(x) for x in logs if x.recipient_type == "GUEST"],
         "sentToVenue": [log_json(x) for x in logs if x.recipient_type == "VENUE"],
     }
@@ -305,9 +347,12 @@ def venue_view(p: Platform, s, res: Reservation) -> dict:
     late = round((res.shared_eta - res.scheduled_time).total_seconds() / 60) if res.shared_eta else None
     active = res.status not in ("COMPLETED", "CANCELLED")
     offers = p.reservations.open_proposals(s, res)
+    # A restaurant is not told where the booking was before.
     change = s.scalar(select(ConsentRecord).where(ConsentRecord.reservation_id == res.reservation_id,
-                                                  ConsentRecord.event == "BOOKING_CHANGED")
+                                                  ConsentRecord.event.in_(("BOOKING_CHANGED", "VENUE_CHANGED")))
                       .order_by(text("consent_records.rowid DESC")).limit(1))
+    change = change if change and change.event == "BOOKING_CHANGED" else None
+    asked = time_requests(s, res)
     slots = free_slots(s, res.slot.business_id, res.party_size, max(p.clock.now, res.scheduled_time)) if active else []
     return {
         "id": res.reservation_id, "guestName": res.user.full_name, "partySize": res.party_size,
@@ -318,6 +363,7 @@ def venue_view(p: Platform, s, res: Reservation) -> dict:
                   hhmm(delay.venue_alerted_at + timedelta(minutes=5)),
                   "graceRuleApplied": delay.grace_rule_applied} if alerted else None,
         "proposedTime": hhmm(offers[0].alternative_slot_time) if offers else None,
+        "requestedTime": hhmm(asked[0].alternative_slot_time) if asked else None,
         "guestChange": {"time": hhmm(change.changed_at), "detail": change.detail} if change else None,
         "freeSlots": [slot_json(x) for x in slots],
     }

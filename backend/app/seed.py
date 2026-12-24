@@ -19,8 +19,12 @@ STAFF = [("u-staff", "Moda Staff", "staff@flowsync.test", "b-moda"),
          ("u-staff2", "Karaköy Staff", "staff2@flowsync.test", "b-karakoy")]
 
 
-def slot_id(business_id: str, start) -> str:
-    return f"s-{business_id[2:]}-{start:%H%M}"
+DAYS = 7  # how far ahead guests can book
+
+
+def slot_id(business_id: str, start, today) -> str:
+    day = "" if start.date() == today.date() else f"{start:%m%d}-"
+    return f"s-{business_id[2:]}-{day}{start:%H%M}"
 
 
 def seed(platform):
@@ -34,10 +38,11 @@ def seed(platform):
         s.flush()
         first = now.replace(hour=19, minute=0)
         for business_id, *_ in VENUES:
-            for i in range(7):
-                start = first + timedelta(minutes=30 * i)
-                s.add(AvailabilitySlot(slot_id=slot_id(business_id, start), business_id=business_id, start_time=start,
-                                       end_time=start + timedelta(minutes=30), remaining_capacity=12))
+            for i in range(DAYS * 13):  # every 15 minutes from 19:00 to 22:00
+                start = first + timedelta(days=i // 13, minutes=15 * (i % 13))
+                s.add(AvailabilitySlot(slot_id=slot_id(business_id, start, now), business_id=business_id,
+                                       start_time=start, end_time=start + timedelta(minutes=15),
+                                       remaining_capacity=12))
         users = [User(user_id=i, full_name=n, email=e, password_hash=_HASH, role="GUEST") for i, n, e in GUESTS]
         users += [User(user_id=i, full_name=n, email=e, password_hash=_HASH, role="STAFF", business_id=b)
                   for i, n, e, b in STAFF]
@@ -57,4 +62,4 @@ def seed(platform):
         start = first + timedelta(minutes=30 * slot)
         with platform.session() as s:
             user = s.get(User, user_id)
-        platform.reservations.book_table(user, "b-moda", slot_id("b-moda", start), party, origin, mode, sharing)
+        platform.reservations.book_table(user, "b-moda", slot_id("b-moda", start, now), party, origin, mode, sharing)

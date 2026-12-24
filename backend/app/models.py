@@ -92,7 +92,7 @@ class ConsentRecord(Base):
     __tablename__ = "consent_records"
     record_id: Mapped[str] = mapped_column(String, primary_key=True)
     reservation_id: Mapped[str] = mapped_column(ForeignKey("reservations.reservation_id"))
-    event: Mapped[str]  # CONSENT_SET, ETA_SHARED, STATUS_CHANGED, BOOKING_CHANGED
+    event: Mapped[str]  # CONSENT_SET, ETA_SHARED, STATUS_CHANGED, BOOKING_CHANGED, VENUE_CHANGED
     sharing_mode: Mapped[str]
     changed_at: Mapped[datetime]
     shared_with: Mapped[str | None]
@@ -106,6 +106,11 @@ class RoutePlan(Base):
     recommended_departure: Mapped[datetime]
     estimated_duration_min: Mapped[int]
     eta_confidence: Mapped[str]  # HIGH, LOW
+    # A booking has one ACTIVE plan. An alternative route starts as SUGGESTED
+    # and becomes ACTIVE, DECLINED or EXPIRED; the plan it replaces is REPLACED.
+    state: Mapped[str] = mapped_column(default="ACTIVE")
+    delay_id: Mapped[str | None]  # the delay that led to a suggestion
+    expires_at: Mapped[datetime | None]
 
 
 class TrafficSnapshot(Base):
@@ -148,6 +153,9 @@ class NotificationLog(Base):
 
 
 class ScheduleOptimization(Base):
+    """Another time for a booking. Either side can suggest it; the booking
+    moves when both have accepted (FR-16). None means "not answered yet"."""
+
     __tablename__ = "schedule_optimizations"
     opt_id: Mapped[str] = mapped_column(String, primary_key=True)
     delay_id: Mapped[str | None] = mapped_column(ForeignKey("delay_events.delay_id"))
@@ -156,6 +164,7 @@ class ScheduleOptimization(Base):
     alternative_slot_time: Mapped[datetime]
     suggested_departure: Mapped[datetime | None]
     accepted_by_user: Mapped[bool | None]
+    accepted_by_business: Mapped[bool | None]
 
 
 def make_session_factory(path: str):

@@ -3,9 +3,12 @@
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from app.errors import ApiError
+from app.seed import DEMO_PASSWORD
 
-def change(demo, rid, slot="2000", party=4, who="guest"):
-    return demo.call(who, "PATCH", f"/reservations/{rid}", slotId=f"s-moda-{slot}", partySize=party)
+
+def change(demo, rid, slot="2000", party=4, who="guest", venue="moda"):
+    return demo.call(who, "PATCH", f"/reservations/{rid}", slotId=f"s-{venue}-{slot}", partySize=party)
 
 
 def seats(demo):
@@ -41,7 +44,7 @@ def test_a_full_time_changes_nothing(demo):
     free = seats(demo)
     answer = change(demo, rid, "1930", 7)  # 6 seats left
     assert (answer.status_code, answer.json()["code"]) == (409, "SLOT_FULL")
-    assert [x["time"] for x in answer.json()["freeSlots"]] == ["19:00"]
+    assert [x["time"] for x in answer.json()["freeSlots"]] == ["19:00", "19:15", "19:45"]
     assert seats(demo) == free and demo.guest(rid)["scheduledTime"] == "20:00"
     assert demo.board(rid)["guestChange"] is None
 
@@ -52,16 +55,23 @@ def test_saving_without_a_change_does_nothing(demo):
     assert demo.guest(rid)["messages"] == [] and demo.board(rid)["guestChange"] is None
 
 
-def test_moving_to_a_later_time_ends_the_delay_and_what_was_shared(demo):
+def test_moving_to_another_day_ends_the_delay_and_what_was_shared(demo):
     rid = demo.booked("ASK_FIRST")
     demo.drive_into_jam(rid)
     demo.call("guest", "POST", f"/delays/{demo.guest(rid)['consentPrompt']['delayId']}/consent-decision", approved=True)
     demo.call("staff", "PATCH", f"/reservations/{rid}/status", action="PROPOSE_SLOT", newSlotId="s-moda-2030")
     assert demo.board(rid)["alert"] and demo.guest(rid)["proposal"]
-    change(demo, rid, "2130")
-    guest, row = demo.guest(rid), demo.board(rid)
+    late = change(demo, rid, "2130")
+    assert (late.status_code, late.json()["code"]) == (409, "NEEDS_APPROVAL")  # FR-16: not without the restaurant
+    assert change(demo, rid, party=5).status_code == 200
+    assert change(demo, rid, "1219-2130").status_code == 200
+    guest, row = demo.guest(rid), demo.board(rid, "2026-12-19")
     assert (guest["status"], guest["proposal"], guest["consentPrompt"]) == ("CONFIRMED", None, None)
     assert (row["status"], row["scheduledTime"], row["eta"], row["alert"]) == ("CONFIRMED", "21:30", None, None)
+    assert demo.board(rid) is None
+    assert not guest["departed"] and guest["progress"] == 0  # the guest turned around
+    demo.minutes(120)
+    assert demo.guest(rid)["status"] == "CONFIRMED"
 
 
 def test_an_earlier_time_the_guest_cannot_make_is_a_new_delay(demo):
@@ -83,7 +93,7 @@ def test_who_may_change_what(demo):
     rid = demo.booked()
     assert change(demo, rid, who="staff").status_code == 403
     assert change(demo, rid, who=None).status_code == 401
-    assert demo.call("guest", "PATCH", f"/reservations/{rid}", slotId="s-karakoy-2000", partySize=2).status_code == 404
+    assert demo.call("guest", "PATCH", f"/reservations/{rid}", slotId="s-nowhere-2000", partySize=2).status_code == 404
     assert change(demo, rid, party=0).status_code == 400
     demo.tokens["other"] = demo.call(None, "POST", "/auth/register", fullName="Other", email="other@flowsync.test",
                                      password="long-enough").json()["token"]
@@ -114,10 +124,12 @@ def test_accepted_offer_during_a_slow_booking_does_not_oversell(demo, monkeypatc
     demo.call("staff", "PATCH", f"/reservations/{rid}/status", action="PROPOSE_SLOT", newSlotId="s-moda-2100")
     maps, asked, go_on = demo.platform.routing.provider, threading.Event(), threading.Event()
 
+    answer = maps.fetch_route
+
     def slow(*trip):
         asked.set()
         go_on.wait(5)
-        return maps.true_route(*trip)
+        return answer(*trip)
 
     monkeypatch.setattr(maps, "fetch_route", slow)
     with ThreadPoolExecutor(1) as pool:
@@ -127,3 +139,51 @@ def test_accepted_offer_during_a_slow_booking_does_not_oversell(demo, monkeypatc
         go_on.set()
         assert booking.result().json()["code"] == "SLOT_FULL"
     assert seats(demo)["21:00"] == 4
+
+
+def test_booking_for_another_day(demo):
+    days = demo.call("guest", "GET", "/businesses").json()["days"]
+    assert [d["label"] for d in days][:2] == ["Today", "Sat 19 Dec"] and len(days) == 7
+    tomorrow = demo.call("guest", "GET", "/businesses?date=2026-12-19").json()["businesses"][0]["slots"]
+    assert (tomorrow[0]["time"], len(tomorrow)) == ("19:00", 13)
+    other = demo.booked("AUTO_SHARE")
+    tonight = demo.guest(other)["departureAt"]
+    demo.call("guest", "POST", f"/reservations/{other}/cancel")
+    demo.platform.world.traffic = "JAM"  # tonight, not tomorrow
+    rid = demo.booked("AUTO_SHARE", slot="1219-2000")
+    guest = demo.guest(rid)
+    assert (guest["day"]["label"], guest["scheduledTime"], guest["departureAt"]) == ("Sat 19 Dec", "20:00", tonight)
+    assert demo.board(rid) is None and demo.board(rid, "2026-12-19")["eta"] is None
+    demo.minutes(150)
+    assert demo.guest(rid)["messages"] == [] and not demo.guest(rid)["departed"]
+    assert demo.call("staff", "GET", "/businesses/b-moda/dashboard?date=soon").status_code == 400
+
+
+def test_another_restaurant_gets_the_booking_without_its_history(demo):
+    rid = demo.booked("AUTO_SHARE")
+    demo.drive_into_jam(rid)
+    assert change(demo, rid, "2030", venue="karakoy").status_code == 200
+    guest = demo.guest(rid)
+    assert (guest["businessName"], guest["scheduledTime"]) == ("Karaköy Balıkhane", "20:30")
+    assert demo.board(rid) is None and seats(demo)["20:00"] == 12
+    demo.tokens["staff2"] = demo.call(None, "POST", "/auth/login", email="staff2@flowsync.test",
+                                      password=DEMO_PASSWORD).json()["token"]
+    row = demo.call("staff2", "GET", "/businesses/b-karakoy/dashboard").json()["bookings"][0]
+    assert row["id"] == rid and "Moda" not in str(row) and row["status"] in ("CONFIRMED", "OVERDUE")
+    demo.platform.world.traffic = "CLEAR"
+    demo.until(lambda: demo.guest(rid)["status"] == "COMPLETED")
+
+
+def test_a_failed_change_leaves_the_trip_as_it_was(demo, monkeypatch):
+    rid = demo.booked()
+    demo.until(lambda: demo.guest(rid)["departed"])
+    demo.minutes(5)
+    before = demo.guest(rid)
+
+    def broken(*_):
+        raise ApiError(400, "NO_ROUTE", "No route found.")
+
+    monkeypatch.setattr(demo.platform.routing.provider, "fetch_route", broken)
+    assert change(demo, rid, "2030", venue="karakoy").status_code == 400
+    monkeypatch.undo()
+    assert demo.guest(rid) == before

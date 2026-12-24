@@ -11,13 +11,14 @@ def test_last_table_is_sold_once(demo, monkeypatch):
     # A real maps API takes time to answer. Without the slot lock, all six
     # requests would pass the seat check while the first one is waiting.
     maps = demo.platform.routing.provider
-    monkeypatch.setattr(maps, "fetch_route", lambda *a: time.sleep(0.05) or maps.true_route(*a))
+    answer = maps.fetch_route
+    monkeypatch.setattr(maps, "fetch_route", lambda *a: time.sleep(0.05) or answer(*a))
     with ThreadPoolExecutor(6) as pool:
         answers = list(pool.map(lambda _: demo.book(party=5), range(6)))
     codes = sorted(a.status_code for a in answers)
     assert codes == [201, 201, 409, 409, 409, 409]
     full = next(a for a in answers if a.status_code == 409).json()
-    assert full["code"] == "SLOT_FULL" and {x["time"] for x in full["freeSlots"]} == {"19:30", "20:30"}
+    assert full["code"] == "SLOT_FULL" and {x["time"] for x in full["freeSlots"]} == {"19:30", "19:45", "20:15", "20:30"}
 
 
 def test_failed_alert_is_retried_three_times_in_ninety_seconds(demo):

@@ -32,9 +32,9 @@ class Demo:
     def guest(self, rid):
         return self.call("guest", "GET", f"/reservations/{rid}").json()
 
-    def board(self, rid):
-        rows = self.call("staff", "GET", "/businesses/b-moda/dashboard").json()["bookings"]
-        return next(b for b in rows if b["id"] == rid)
+    def board(self, rid, date=None):
+        path = "/businesses/b-moda/dashboard" + (f"?date={date}" if date else "")
+        return next((b for b in self.call("staff", "GET", path).json()["bookings"] if b["id"] == rid), None)
 
     def minutes(self, n):
         for _ in range(round(n * 2)):
