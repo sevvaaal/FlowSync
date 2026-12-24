@@ -3,6 +3,7 @@ import {
   api, type Session, type SharingMode, type Slot, type TransportMode, type Trip, useAction, useLive, type Venue,
 } from "./api";
 import { ArrivalRuler } from "./ArrivalRuler";
+import { RouteMap } from "./RouteMap";
 
 const STARTS = [
   { label: "Maslak", point: "41.1050,29.0250" },
@@ -164,7 +165,7 @@ function TripView({ trip, token, reload, onClose }: {
             eta={trip.currentEta} />
         )}
         {!closed && trip.etaConfidence === "LOW" && (
-          <p className="approx">Approximate: live traffic is not available right now.</p>
+          <p className="approx">Approximate: the maps service is not answering right now.</p>
         )}
       </header>
 
@@ -209,10 +210,7 @@ function TripView({ trip, token, reload, onClose }: {
 
       {!closed && (
         <>
-          <div className="route" role="img" aria-label={`${Math.round(trip.progress * 100)} percent of the trip done`}>
-            <span className="route-line"><i style={{ width: `${trip.progress * 100}%` }} /></span>
-            <span className="route-dot" style={{ left: `${trip.progress * 100}%` }} />
-          </div>
+          <RouteMap tripId={trip.id} token={token} progress={trip.progress} confidence={trip.etaConfidence} />
           <p className="route-text">
             {trip.progress >= 0.99
               ? "Almost there: a few minutes to walk in"

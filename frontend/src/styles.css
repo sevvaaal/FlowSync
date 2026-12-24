@@ -88,12 +88,13 @@ main {
 .approx { font-weight: 600; }
 .prompt { background: var(--lilac); border-radius: 16px; padding: 16px; display: grid; gap: 10px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.route { position: relative; height: 18px; margin-top: 4px; }
-.route-line { position: absolute; inset: 7px 0; background: var(--line); border-radius: 2px; }
-.route-line i { display: block; height: 100%; background: var(--ink); border-radius: 2px; }
-.route-dot { position: absolute; top: 0; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--plum); border: 3px solid #fff; box-shadow: 0 0 0 1.5px var(--ink); }
-.route-line i, .route-dot, .ruler-eta { transition: left 0.4s linear, width 0.4s linear; }
-.route-text { margin-top: -10px; color: var(--soft); }
+.map { height: 230px; border-radius: 14px; border: 1.5px solid var(--ink); background: #e9e6de; isolation: isolate; }
+.map .leaflet-tile-pane { filter: saturate(0.55); }
+.map.leaflet-container { font: inherit; }
+.map .leaflet-control-attribution { font-size: 0.6875rem; background: rgb(255 255 255 / 0.85); }
+.map .leaflet-control-attribution a { color: var(--ink); text-decoration: underline; }
+.map .leaflet-bar a { color: var(--ink); }
+.route-text { margin-top: -8px; color: var(--soft); }
 .inbox { display: grid; gap: 8px; }
 .inbox li, .channel li { display: grid; grid-template-columns: 48px 1fr; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 0.9375rem; }
 time { font-variant-numeric: tabular-nums; font-weight: 600; }

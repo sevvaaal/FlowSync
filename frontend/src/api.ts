@@ -78,6 +78,9 @@ export class ApiError extends Error {
   }
 }
 
+/** Sent when the server no longer knows our session, for example after a restart. */
+export const SIGNED_OUT = "flowsync:signed-out";
+
 export async function api<T>(method: string, path: string, token?: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
@@ -94,6 +97,7 @@ export async function api<T>(method: string, path: string, token?: string, body?
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 401 && token) window.dispatchEvent(new Event(SIGNED_OUT));
     throw new ApiError(response.status, data.code ?? "ERROR", data.message ?? "Something went wrong.", data.freeSlots);
   }
   return data as T;

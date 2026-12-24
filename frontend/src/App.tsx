@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type DemoState, type Session, useAction, useLive, useLiveVersion } from "./api";
+import { api, type DemoState, type Session, SIGNED_OUT, useAction, useLive, useLiveVersion } from "./api";
 import { Channel } from "./Channel";
 import { Guest } from "./Guest";
 import { Restaurant } from "./Restaurant";
@@ -20,8 +20,17 @@ export function App() {
     setSessions({ guest, staff });
   };
   useEffect(() => {
-    void start.run(signIn);
-    // Sign in once, when the page opens.
+    // Sign in when the page opens, and again if the server was restarted.
+    let running = false;
+    const again = async () => {
+      if (running) return;
+      running = true;
+      await start.run(signIn);
+      running = false;
+    };
+    void again();
+    window.addEventListener(SIGNED_OUT, again);
+    return () => window.removeEventListener(SIGNED_OUT, again);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -45,7 +54,7 @@ export function App() {
 }
 
 const SPEEDS = [[0, "Pause"], [30, "30×"], [60, "60×"], [120, "120×"]] as const;
-const TRAFFIC = [["CLEAR", "Clear"], ["HEAVY", "Heavy"], ["JAM", "Jam"]] as const;
+const TRAFFIC = [["CLEAR", "Normal"], ["HEAVY", "Heavy"], ["JAM", "Jam"]] as const;
 
 function Controls({ version, onReset }: { version: number; onReset: () => void }) {
   const { data, error, reload } = useLive<DemoState>("/demo/state", undefined, version);
