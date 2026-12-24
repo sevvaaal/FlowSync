@@ -32,6 +32,8 @@ def make_token(user: User, secret: str) -> str:
 
 
 def session_json(user: User, secret: str) -> dict:
+    if not user.is_active:
+        raise ApiError(403, "ACCOUNT_BLOCKED", "This account is blocked. Please contact the administrator.")
     return {"token": make_token(user, secret), "role": user.role, "userId": user.user_id, "fullName": user.full_name,
             "businessId": user.business_id}
 
@@ -49,10 +51,14 @@ def read_token(request: Request) -> dict:
     return claims
 
 
+def get_platform(request: Request):
+    return request.app.state.platform
+
+
 def current_user(request: Request, claims: dict = Depends(read_token)) -> User:
     with request.app.state.platform.session() as s:
         user = s.get(User, claims["sub"])
-    if user is None:
+    if user is None or not user.is_active:
         raise ApiError(401, "UNAUTHORIZED", "Sign in to continue.")
     return user
 

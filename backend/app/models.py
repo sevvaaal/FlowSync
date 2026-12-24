@@ -27,6 +27,7 @@ class User(Base):
     password_hash: Mapped[str]
     role: Mapped[str]  # GUEST, STAFF, ADMIN
     default_transport_mode: Mapped[str] = mapped_column(default="DRIVE")
+    is_active: Mapped[bool] = mapped_column(default=True)  # False: blocked by an administrator
 
 
 class ConsentPreference(Base):

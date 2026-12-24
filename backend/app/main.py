@@ -16,7 +16,9 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 
-from .auth import current_user, hash_password, read_token, require, session_json, verify_password
+from . import admin
+from .admin import Register
+from .auth import current_user, get_platform, hash_password, read_token, require, session_json, verify_password
 from .clock import hhmm
 from .errors import ApiError
 from .models import (AvailabilitySlot, Business, ConsentPreference, ConsentRecord, NotificationLog, Reservation, User,
@@ -36,12 +38,6 @@ FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 class Login(BaseModel):
     email: str
     password: str
-
-
-class Register(BaseModel):
-    fullName: str = Field(min_length=1, max_length=80)
-    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=120)
-    password: str = Field(min_length=8, max_length=72)
 
 
 class Booking(BaseModel):
@@ -100,10 +96,6 @@ class Advance(BaseModel):
 api = APIRouter(prefix="/api/v1")
 guest_only = require("GUEST")
 staff_only = require("STAFF")
-
-
-def get_platform(request: Request) -> Platform:
-    return request.app.state.platform
 
 
 # ---------- the 9 designed endpoints
@@ -203,7 +195,7 @@ def register(body: Register, p: Platform = Depends(get_platform)):
         if s.scalar(select(func.count()).select_from(User).where(User.email == email)):
             raise ApiError(409, "EMAIL_TAKEN", "An account with this e-mail already exists.")
         user = User(user_id=new_id("u"), full_name=body.fullName.strip(), email=email, password_hash=password_hash,
-                    role="GUEST")
+                    role="GUEST", is_active=True)
         s.add(user)
         s.flush()
         s.add(ConsentPreference(consent_id=new_id("cp"), user_id=user.user_id, updated_at=p.clock.now))
@@ -375,7 +367,7 @@ def demo_reset(p: Platform = Depends(get_platform)):
 
 
 @demo.post("/session/{role}")
-def demo_session(role: Literal["guest", "staff"], p: Platform = Depends(get_platform)):
+def demo_session(role: Literal["guest", "staff", "admin"], p: Platform = Depends(get_platform)):
     with p.session() as s:
         return session_json(s.get(User, f"u-{role}"), p.secret)
 
@@ -431,6 +423,7 @@ def create_app(platform: Platform | None = None) -> FastAPI:
             pass
 
     app.include_router(api)
+    app.include_router(admin.router)
     app.include_router(demo)
     if FRONTEND.is_dir():
         app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")
