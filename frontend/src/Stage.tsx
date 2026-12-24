@@ -10,6 +10,7 @@ type Pair = { guest: Session; staff: Session };
 export function Stage({ version }: { version: number }) {
   const [sessions, setSessions] = useState<Pair | null>(null);
   const [run, setRun] = useState(0); // a new run starts all screens fresh
+  const [tripId, setTripId] = useState<string | null>(null); // the booking on the guest's screen
   const start = useAction();
 
   const signIn = async () => {
@@ -45,8 +46,8 @@ export function Stage({ version }: { version: number }) {
       )}
       {sessions && (
         <main key={run}>
-          <section className="phone" aria-label="Guest app"><Guest session={sessions.guest} version={version} /></section>
-          <Channel session={sessions.guest} version={version} />
+          <section className="phone" aria-label="Guest app"><Guest session={sessions.guest} version={version} onShow={setTripId} /></section>
+          <Channel session={sessions.guest} version={version} tripId={tripId} />
           <Restaurant session={sessions.staff} version={version} />
         </main>
       )}

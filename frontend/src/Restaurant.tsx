@@ -8,18 +8,28 @@ const STATUS: Record<string, string> = {
 };
 
 export function Restaurant({ session, version }: { session: Session; version: number }) {
-  const path = `/businesses/${session.businessId}/dashboard`;
+  const [date, setDate] = useState(""); // empty: today
+  const path = `/businesses/${session.businessId}/dashboard${date && `?date=${date}`}`;
   const board = useLive<Board>(path, session.token, version);
   if (board.error) return <p className="error" role="alert">{board.error.message}</p>;
   if (!board.data) return null;
-  const { business, bookings } = board.data;
+  const { business, bookings, days } = board.data;
   const alerts = bookings.filter((b) => b.alert);
+  const requests = bookings.filter((b) => b.requestedTime);
+  const questions = bookings.filter((b) => b.alert || b.requestedTime).length;
   return (
     <section className="board" aria-label="Restaurant dashboard">
       <header>
         <h2>{business.name}</h2>
-        <p>{alerts.length === 0 ? "No delays to answer" : `${alerts.length} ${alerts.length === 1 ? "delay" : "delays"} to answer`}</p>
+        <p>{questions === 0 ? "Nothing to answer" : `${questions} ${questions === 1 ? "guest needs" : "guests need"} an answer`}</p>
+        <label>
+          Day
+          <select value={board.data.date} onChange={(e) => setDate(e.target.value === days[0]?.date ? "" : e.target.value)}>
+            {days.map((d) => <option key={d.date} value={d.date}>{d.label}</option>)}
+          </select>
+        </label>
       </header>
+      {requests.map((row) => <TimeRequest key={row.id} row={row} token={session.token} reload={board.reload} />)}
       {alerts.map((row) => (
         <Alert key={row.id} row={row} grace={business.defaultGraceMinutes} token={session.token} reload={board.reload} />
       ))}
@@ -28,7 +38,7 @@ export function Restaurant({ session, version }: { session: Session; version: nu
           <tr><th>Time</th><th>Guest</th><th>Seats</th><th>Arrival</th><th>Status</th></tr>
         </thead>
         <tbody>
-          {bookings.length === 0 && <tr><td colSpan={5} className="muted">No bookings tonight.</td></tr>}
+          {bookings.length === 0 && <tr><td colSpan={5} className="muted">No bookings on this day.</td></tr>}
           {bookings.map((row) => (
             <tr key={row.id} className={row.status.toLowerCase()}>
               <td><b>{row.scheduledTime}</b></td>
@@ -66,6 +76,28 @@ function Release({ row, token, reload }: RowProps) {
       })}>
       Release table
     </button>
+  );
+}
+
+/** A late guest asks for another time (FR-15, FR-16). */
+function TimeRequest({ row, token, reload }: RowProps) {
+  const action = useAction();
+  const answer = (choice: string) =>
+    action.run(async () => {
+      await api("PATCH", `/reservations/${row.id}/status`, token, { action: choice });
+      await reload();
+    });
+  return (
+    <article className="alert request" aria-live="polite">
+      <h3>{row.guestName}, table for {row.partySize}: asks for {row.requestedTime} instead of {row.scheduledTime}</h3>
+      <div className="actions">
+        <button className="primary" disabled={action.busy} onClick={() => answer("ACCEPT_TIME")}>
+          Move to {row.requestedTime}
+        </button>
+        <button disabled={action.busy} onClick={() => answer("DECLINE_TIME")}>Keep {row.scheduledTime}</button>
+      </div>
+      {action.error && <p className="error" role="alert">{action.error.message}</p>}
+    </article>
   );
 }
 

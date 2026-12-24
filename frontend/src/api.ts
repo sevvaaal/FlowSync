@@ -5,6 +5,8 @@ export type SharingMode = "AUTO_SHARE" | "ASK_FIRST" | "PRIVATE";
 export type TransportMode = "DRIVE" | "TRANSIT" | "WALK";
 export type Slot = { slotId: string; time: string; remainingCapacity: number };
 export type Venue = { businessId: string; name: string; address: string; slots: Slot[] };
+export type Day = { date: string; label: string };
+export type Venues = { date: string; days: Day[]; businesses: Venue[] };
 export type Session = { token: string; role: "GUEST" | "STAFF" | "ADMIN"; userId: string; fullName: string; businessId: string | null };
 export type LogLine = { id: string; time: string; status: "DELIVERED" | "FAILED"; message: string };
 
@@ -14,6 +16,7 @@ export type Trip = {
   slotId: string;
   canChange: boolean;
   status: string;
+  day: Day;
   scheduledTime: string;
   currentEta: string;
   etaConfidence: "HIGH" | "LOW";
@@ -31,6 +34,11 @@ export type Trip = {
   progress: number;
   consentPrompt: { delayId: string; expiresAt: string } | null;
   proposal: { time: string } | null;
+  routeId: string;
+  via: string | null;
+  routeOffer: { via: string; eta: string; expiresAt: string } | null;
+  timeOptions: Slot[];
+  requestedTime: string | null;
   messages: LogLine[];
   sentToVenue: LogLine[];
 };
@@ -47,19 +55,22 @@ export type BoardRow = {
   canRelease: boolean;
   alert: { receivedAt: string; answerBy: string; graceRuleApplied: boolean } | null;
   proposedTime: string | null;
+  requestedTime: string | null;
   guestChange: { time: string; detail: string } | null;
   freeSlots: Slot[];
 };
 
 export type Board = {
   now: string;
+  date: string;
+  days: Day[];
   business: { businessId: string; name: string; defaultGraceMinutes: number; slotCapacity: number };
   bookings: BoardRow[];
 };
 
 export type AuditRecord = {
   recordId: string;
-  event: "CONSENT_SET" | "ETA_SHARED" | "STATUS_CHANGED" | "BOOKING_CHANGED";
+  event: "CONSENT_SET" | "ETA_SHARED" | "STATUS_CHANGED" | "BOOKING_CHANGED" | "VENUE_CHANGED";
   changedAt: string;
   detail: string;
 };

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
-  api, type ApiError, type Session, type SharingMode, type Slot, type TransportMode, type Trip, useAction, useLive, type Venue,
+  api, type ApiError, type Session, type SharingMode, type Slot, type TransportMode, type Trip, useAction, useLive,
+  type Venues,
 } from "./api";
 import { ArrivalRuler } from "./ArrivalRuler";
 import { RouteMap } from "./RouteMap";
@@ -17,21 +18,37 @@ const SHARING: Record<SharingMode, { label: string; hint: string }> = {
   PRIVATE: { label: "Private", hint: "Only you see your arrival time." },
 };
 
-type Props = { session: Session; version: number };
+type Props = { session: Session; version: number; onShow?: (tripId: string | null) => void };
+const NEW = "new";
 
-export function Guest({ session, version }: Props) {
+export function Guest({ session, version, onShow }: Props) {
   const mine = useLive<{ now: string; reservations: Trip[] }>("/reservations", session.token, version);
-  const [closedId, setClosedId] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null); // a booking, or NEW for the form
+  const trips = mine.data?.reservations ?? [];
+  const open = trips.filter((t) => !["COMPLETED", "CANCELLED"].includes(t.status));
+  const trip = picked === NEW ? undefined : trips.find((t) => t.id === picked) ?? open[0] ?? trips.at(-1);
+  const shown = trip?.id ?? null;
+  useEffect(() => onShow?.(shown), [onShow, shown]);
   if (mine.error) return <p className="error" role="alert">{mine.error.message}</p>;
   if (!mine.data) return null;
-  const trips = mine.data.reservations;
-  const open = trips.filter((t) => !["COMPLETED", "CANCELLED"].includes(t.status));
-  const last = trips.at(-1);
-  const trip = open[0] ?? (last && last.id !== closedId ? last : undefined);
-  return trip ? (
-    <TripView key={trip.id} trip={trip} token={session.token} reload={mine.reload} onClose={() => setClosedId(trip.id)} />
-  ) : (
-    <BookingForm token={session.token} version={version} onBooked={mine.reload} />
+  return (
+    <>
+      {(open.length > 1 || (open.length === 1 && trip !== open[0])) && (
+        <nav className="my-trips" aria-label="My bookings">
+          {open.map((t) => (
+            <button key={t.id} aria-pressed={t.id === shown} onClick={() => setPicked(t.id)}>
+              {t.day.label} {t.scheduledTime}
+            </button>
+          ))}
+        </nav>
+      )}
+      {trip ? (
+        <TripView key={trip.id} trip={trip} token={session.token} reload={mine.reload} onNew={() => setPicked(NEW)} />
+      ) : (
+        <BookingForm token={session.token} version={version}
+          onBooked={async (id) => { await mine.reload(); setPicked(id); }} />
+      )}
+    </>
   );
 }
 
@@ -56,61 +73,80 @@ function Choice<T extends string>({ legend, value, options, onChange, disabled }
   );
 }
 
-function BookingForm({ token, version, onBooked }: { token: string; version: number; onBooked: () => Promise<void> }) {
-  const venues = useLive<{ businesses: Venue[] }>("/businesses", token, version);
-  const [venueId, setVenueId] = useState("b-moda");
-  const [slotId, setSlotId] = useState("s-moda-2000");
-  const [party, setParty] = useState(4);
+type Plan = { venueId: string; date: string; time: string; party: number };
+
+/** Restaurant, day, time and party size, for a new booking and for a change. */
+function usePlan(token: string, version: number, first: Plan, own?: Trip) {
+  const [plan, setPlan] = useState(first);
+  const list = useLive<Venues>(plan.date ? `/businesses?date=${plan.date}` : "/businesses", token, version);
+  const venue = list.data?.businesses.find((v) => v.businessId === plan.venueId);
+  const loaded = !!list.data && (!plan.date || list.data.date === plan.date);
+  const slot = loaded ? venue?.slots.find((s) => s.time === plan.time) ?? venue?.slots[0] : undefined;
+  const change = (part: Partial<Plan>) => setPlan({ ...plan, ...part });
+  // The seats of this booking are free again for its own guest.
+  const free = (s: Slot) => s.remainingCapacity + (s.slotId === own?.slotId ? own.partySize : 0);
+  const fields = list.data && (
+    <>
+      <label>
+        Restaurant
+        <select value={plan.venueId} onChange={(e) => change({ venueId: e.target.value })}>
+          {list.data.businesses.map((v) => (
+            <option key={v.businessId} value={v.businessId}>{v.name}, {v.address}</option>
+          ))}
+        </select>
+      </label>
+      <div className="plan-row">
+        <label>
+          Day
+          <select value={plan.date || list.data.date} onChange={(e) => change({ date: e.target.value })}>
+            {list.data.days.map((d) => <option key={d.date} value={d.date}>{d.label}</option>)}
+          </select>
+        </label>
+        <label>
+          Time (free seats)
+          <select value={slot?.time ?? ""} disabled={!slot} onChange={(e) => change({ time: e.target.value })}>
+            {venue?.slots.map((s) => <option key={s.slotId} value={s.time}>{s.time} ({free(s)})</option>)}
+          </select>
+        </label>
+        <label>
+          Guests
+          <input type="number" required min={1} max={12} value={plan.party || ""}
+            onChange={(e) => change({ party: Number(e.target.value) })} />
+        </label>
+      </div>
+      {loaded && !slot && <p className="hint">No times are left on this day.</p>}
+    </>
+  );
+  return { plan, change, slot, fields };
+}
+
+function BookingForm({ token, version, onBooked }: {
+  token: string;
+  version: number;
+  onBooked: (reservationId: string) => Promise<void>;
+}) {
+  const { plan, change, slot, fields } = usePlan(token, version, { venueId: "b-moda", date: "", time: "20:00", party: 4 });
   const [start, setStart] = useState(STARTS[0].point);
   const [mode, setMode] = useState<TransportMode>("DRIVE");
   const [sharing, setSharing] = useState<SharingMode>("ASK_FIRST");
   const booking = useAction();
-  const venue = venues.data?.businesses.find((v) => v.businessId === venueId);
-  const slot = venue?.slots.find((s) => s.slotId === slotId);
-
-  useEffect(() => {
-    if (venue && !slot) setSlotId(venue.slots[0]?.slotId ?? "");
-  }, [venue, slot]);
-
-  if (!venues.data || !venue) return null;
-  const submit = () =>
-    booking.run(async () => {
-      await api("POST", "/reservations", token, {
-        businessId: venueId, slotId, partySize: party, origin: start, transportMode: mode, sharingMode: sharing,
-      });
-      await onBooked();
-    });
+  if (!fields) return null;
   return (
     <form
       className="booking"
       onSubmit={(e) => {
         e.preventDefault();
-        void submit();
+        void booking.run(async () => {
+          const booked = await api<{ reservationId: string }>("POST", "/reservations", token, {
+            businessId: plan.venueId, slotId: slot!.slotId, partySize: plan.party, origin: start, transportMode: mode,
+            sharingMode: sharing,
+          });
+          await onBooked(booked.reservationId);
+        });
       }}
     >
       <h2>Book a table</h2>
-      <label>
-        Restaurant
-        <select value={venueId} onChange={(e) => setVenueId(e.target.value)}>
-          {venues.data.businesses.map((v) => (
-            <option key={v.businessId} value={v.businessId}>{v.name}, {v.address}</option>
-          ))}
-        </select>
-      </label>
-      <div className="pair">
-        <label>
-          Time tonight
-          <select value={slotId} onChange={(e) => setSlotId(e.target.value)}>
-            {venue.slots.map((s: Slot) => (
-              <option key={s.slotId} value={s.slotId}>{s.time} ({s.remainingCapacity} seats)</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Guests
-          <input type="number" min={1} max={12} value={party} onChange={(e) => setParty(Number(e.target.value))} />
-        </label>
-      </div>
+      {fields}
       <Choice legend="Starting from" value={start} onChange={setStart}
         options={STARTS.map((s) => [s.point, s.label])} />
       <Choice legend="Getting there by" value={mode} onChange={setMode}
@@ -118,20 +154,20 @@ function BookingForm({ token, version, onBooked }: { token: string; version: num
       <Choice legend="Share my arrival time" value={sharing} onChange={setSharing}
         options={(Object.keys(SHARING) as SharingMode[]).map((k) => [k, SHARING[k].label])} />
       <p className="hint">{SHARING[sharing].hint} Your location is never shared.</p>
-      <SlotError error={booking.error} onPick={(id) => { setSlotId(id); booking.clear(); }} />
+      <SlotError error={booking.error} onPick={(time) => { change({ time }); booking.clear(); }} />
       <button className="primary" disabled={booking.busy || !slot}>Book table</button>
     </form>
   );
 }
 
 /** The server's answer, with a button for each nearby time that is free. */
-function SlotError({ error, onPick }: { error: ApiError | null; onPick: (slotId: string) => void }) {
+function SlotError({ error, onPick }: { error: ApiError | null; onPick: (time: string) => void }) {
   if (!error) return null;
   return (
     <div className="error" role="alert">
       {error.message}
       {error.freeSlots?.map((s) => (
-        <button type="button" key={s.slotId} onClick={() => onPick(s.slotId)}>Try {s.time}</button>
+        <button type="button" key={s.slotId} onClick={() => onPick(s.time)}>Try {s.time}</button>
       ))}
     </div>
   );
@@ -143,42 +179,29 @@ function ChangeForm({ trip, token, onSaved, onClose }: {
   onSaved: () => Promise<void>;
   onClose: () => void;
 }) {
-  const venues = useLive<{ businesses: Venue[] }>("/businesses", token, 0);
-  const [slotId, setSlotId] = useState(trip.slotId);
-  const [party, setParty] = useState(trip.partySize);
+  const { plan, change, slot, fields } = usePlan(token, 0,
+    { venueId: trip.businessId, date: trip.day.date, time: trip.scheduledTime, party: trip.partySize }, trip);
   const saving = useAction();
-  const slots = venues.data?.businesses.find((v) => v.businessId === trip.businessId)?.slots;
-  if (!slots) return null;
-  // The seats of this booking are free again for its own guest.
-  const free = (s: Slot) => s.remainingCapacity + (s.slotId === trip.slotId ? trip.partySize : 0);
-  const changed = slotId !== trip.slotId || party !== trip.partySize;
+  if (!fields) return null;
+  const changed = slot !== undefined && (slot.slotId !== trip.slotId || plan.party !== trip.partySize);
   return (
     <form
       className="change-form"
       onSubmit={(e) => {
         e.preventDefault();
         void saving.run(async () => {
-          await api("PATCH", `/reservations/${trip.id}`, token, { slotId, partySize: party });
+          await api("PATCH", `/reservations/${trip.id}`, token, { slotId: slot!.slotId, partySize: plan.party });
           await onSaved();
           onClose();
         });
       }}
     >
       <h3>Change booking</h3>
-      <div className="pair">
-        <label>
-          Time tonight
-          <select autoFocus value={slotId} onChange={(e) => setSlotId(e.target.value)}>
-            {slots.map((s) => <option key={s.slotId} value={s.slotId}>{s.time} ({free(s)} seats)</option>)}
-          </select>
-        </label>
-        <label>
-          Guests
-          <input type="number" required min={1} max={12} value={party || ""}
-            onChange={(e) => setParty(Number(e.target.value))} />
-        </label>
-      </div>
-      <SlotError error={saving.error} onPick={(id) => { setSlotId(id); saving.clear(); }} />
+      {fields}
+      {plan.venueId !== trip.businessId && (
+        <p className="hint">Your choice “{SHARING[trip.sharingMode].label}” then applies to the new restaurant.</p>
+      )}
+      <SlotError error={saving.error} onPick={(time) => { change({ time }); saving.clear(); }} />
       <div className="actions">
         <button className="primary" disabled={!changed || saving.busy}>Save changes</button>
         <button type="button" disabled={saving.busy} onClick={onClose}>Keep as it is</button>
@@ -193,14 +216,14 @@ function headline(trip: Trip): string {
   if (trip.status === "OVERDUE") return `${trip.delayMinutes} min late`;
   if (trip.status === "DELAY_HOLD") return `Table held until ${trip.tableHeldUntil}`;
   if (trip.status === "RESCHEDULED") return `New time: ${trip.scheduledTime}`;
-  return trip.departed ? "On your way, on time" : `Leave at ${trip.departureAt}`;
+  return trip.departed ? "On your way, on time" : `Leave ${trip.day.label === "Today" ? "" : `on ${trip.day.label} `}at ${trip.departureAt}`;
 }
 
-function TripView({ trip, token, reload, onClose }: {
+function TripView({ trip, token, reload, onNew }: {
   trip: Trip;
   token: string;
   reload: () => Promise<void>;
-  onClose: () => void;
+  onNew: () => void;
 }) {
   const action = useAction();
   const [changing, setChanging] = useState(false);
@@ -213,7 +236,7 @@ function TripView({ trip, token, reload, onClose }: {
   return (
     <div className="trip">
       <header className={`trip-head ${trip.status.toLowerCase()}`}>
-        <p>{trip.businessName}, table for {trip.partySize} at {trip.scheduledTime}</p>
+        <p>{trip.businessName}, table for {trip.partySize}, {trip.day.label === "Today" ? "" : `${trip.day.label} `}{trip.scheduledTime}</p>
         <h2>{headline(trip)}</h2>
         {!closed && (
           <ArrivalRuler booked={trip.scheduledTime} heldUntil={trip.tableHeldUntil} grace={trip.graceMinutes}
@@ -223,6 +246,27 @@ function TripView({ trip, token, reload, onClose }: {
           <p className="approx">Approximate: the maps service is not answering right now.</p>
         )}
       </header>
+
+      {trip.routeOffer && (
+        <section className="prompt" aria-live="assertive">
+          <h3>A faster route</h3>
+          <dl className="compare">
+            <div><dt>Your route</dt><dd>{trip.currentEta}</dd></div>
+            <div><dt>Over {trip.routeOffer.via}</dt><dd>{trip.routeOffer.eta}</dd></div>
+          </dl>
+          <p>No answer by {trip.routeOffer.expiresAt} means you stay on your route.</p>
+          <div className="actions">
+            <button className="primary" disabled={action.busy}
+              onClick={() => send("POST", `/reservations/${trip.id}/route-answer`, { accepted: true })}>
+              Take it
+            </button>
+            <button disabled={action.busy}
+              onClick={() => send("POST", `/reservations/${trip.id}/route-answer`, { accepted: false })}>
+              Stay on mine
+            </button>
+          </div>
+        </section>
+      )}
 
       {trip.consentPrompt && (
         <section className="prompt" aria-live="assertive">
@@ -261,6 +305,27 @@ function TripView({ trip, token, reload, onClose }: {
         </section>
       )}
 
+      {!closed && (trip.requestedTime || trip.timeOptions.length > 0) && (
+        <section className="later" aria-live="polite">
+          <h3>{trip.requestedTime ? `You asked for ${trip.requestedTime}` : "Ask for a later table"}</h3>
+          <p>
+            {trip.requestedTime
+              ? `Your table stays booked for ${trip.scheduledTime} until the restaurant answers.`
+              : "The restaurant sees the time you ask for and has to agree."}
+          </p>
+          {!trip.requestedTime && (
+            <div className="actions">
+              {trip.timeOptions.map((s) => (
+                <button key={s.slotId} disabled={action.busy}
+                  onClick={() => send("POST", `/reservations/${trip.id}/time-request`, { slotId: s.slotId })}>
+                  Ask for {s.time}
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {action.error && <p className="error" role="alert">{action.error.message}</p>}
 
       {changing && trip.canChange && (
@@ -269,11 +334,11 @@ function TripView({ trip, token, reload, onClose }: {
 
       {!closed && (
         <>
-          <RouteMap tripId={trip.id} token={token} progress={trip.progress} confidence={trip.etaConfidence} />
+          <RouteMap key={`${trip.routeId} ${trip.businessId} ${trip.day.date}`} tripId={trip.id} token={token} progress={trip.progress} confidence={trip.etaConfidence} />
           <p className="route-text">
             {trip.progress >= 0.99
               ? "Almost there: a few minutes to walk in"
-              : `${TRANSPORT[trip.transportMode]}, ${trip.durationMin} min ${trip.departed ? "to go" : "trip"}`}
+              : `${TRANSPORT[trip.transportMode]}, ${trip.durationMin} min ${trip.departed ? "to go" : "trip"}${trip.via ? `, over ${trip.via}` : ""}`}
           </p>
           <Choice legend="Share my arrival time" value={trip.sharingMode} disabled={action.busy}
             onChange={(sharingMode) => send("PATCH", `/reservations/${trip.id}/consent`, { sharingMode })}
@@ -291,7 +356,7 @@ function TripView({ trip, token, reload, onClose }: {
         </ol>
       </section>
       {closed ? (
-        <button className="primary" onClick={onClose}>Book another table</button>
+        <button className="primary" onClick={onNew}>Book another table</button>
       ) : (
         <div className="trip-foot">
           {trip.canChange && !changing && (
@@ -301,6 +366,7 @@ function TripView({ trip, token, reload, onClose }: {
             onClick={() => send("POST", `/reservations/${trip.id}/cancel`)}>
             Cancel booking
           </button>
+          <button className="quiet" onClick={onNew}>Book another table</button>
         </div>
       )}
     </div>

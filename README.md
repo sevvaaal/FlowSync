@@ -43,15 +43,18 @@ Control the clock and the traffic from the start page in another tab.
 The administrator checks consent records (who agreed to what, what was shared, and when), blocks accounts, and adds staff
 accounts. Trip data stays out of this page.
 
-## Five stories to show
+## Six stories to show
 
 1. **Ask first.** Book with *Ask me*, run the clock at 120×, and switch traffic to *Heavy* after the guest leaves. The
    guest sees the delay; the restaurant sees nothing. Choose *Share it*, and the restaurant can hold the table.
 2. **Private.** Do the same with *Private*. The guest is warned, and the restaurant still sees a normal booking.
-3. **New time.** Switch traffic to *Jam*. The restaurant offers another time, and the booking moves only if the guest accepts.
-4. **Change of plan.** Choose *Change booking* and pick another time or party size. The departure time, the seats and the
-   restaurant's list follow at once. An old delay, and what was shared about it, ends with the old time.
-5. **Failures.** *Maps API down* keeps the last arrival time and marks it as approximate. *Alerts blocked* makes the
+3. **Faster route.** Switch traffic to *Jam* on the way from Maslak to Moda. The guest compares the arrival times over
+   both Bosphorus bridges. *Take it* changes the route, the map and the arrival time.
+4. **New time.** A late guest asks for a later table, or the restaurant offers one. The booking moves only when both agree.
+5. **Change of plan.** Choose *Change booking* and pick another restaurant, day, time or party size. The departure time,
+   the seats and the restaurants' lists follow at once. A guest who is already late needs the restaurant's approval for
+   another time on the same evening.
+6. **Failures.** *Maps API down* keeps the last arrival time and marks it as approximate. *Alerts blocked* makes the
    alert fail: it is retried three times in 90 seconds, then the guest is told to call.
 
 ## What is real and what is simulated
@@ -71,12 +74,15 @@ Celery.
 
 Routes come from the public [OSRM server](https://routing.openstreetmap.de/about.html) of FOSSGIS and the map from
 [OpenStreetMap](https://www.openstreetmap.org/copyright). Both are free and need no key. They are for light use only:
-FlowSync sends at most one route request per second, and only one per trip while the guest stays on the route.
+FlowSync sends at most one route request per second, and about one per minute for each trip on the way.
 
 - OSRM knows empty roads, not live traffic. FlowSync multiplies its driving times by 1.5 for a normal evening. That
   number is our assumption; change `EVERYDAY_TRAFFIC` in `backend/app/osm.py`.
-- OSRM receives the start point and the restaurant's position, without a name or a booking. FlowSync keeps routes in
-  memory for up to an hour.
+- OSRM receives the start point and the restaurant's position, without a name or a booking.
+- A route starts where the guest is, so FlowSync forgets it before it is 60 seconds old (`RememberedRoutes`). Only the
+  simulated phone, which stands for the guest's own device, remembers its trip.
+- The traffic control slows down the usual road. The alternative is the second route that OSRM knows, or else the other
+  bridge, and it has normal traffic. It is offered to drivers when it saves at least 5 minutes.
 - Without internet the demo still works: it uses average speeds and marks the arrival time as approximate. To choose
   this from the start, run `FLOWSYNC_MAPS=simulated ./start.sh`.
 - Another provider, such as Google Maps with live traffic, would be one more `RouteProvider`. Google requires its

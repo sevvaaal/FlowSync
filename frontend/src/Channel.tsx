@@ -1,9 +1,9 @@
 import { type AuditRecord, type Session, type Trip, useLive } from "./api";
 
 /** The line between guest and restaurant: everything that crossed it. */
-export function Channel({ session, version }: { session: Session; version: number }) {
+export function Channel({ session, version, tripId }: { session: Session; version: number; tripId: string | null }) {
   const mine = useLive<{ reservations: Trip[] }>("/reservations", session.token, version);
-  const trip = mine.data?.reservations.at(-1);
+  const trip = mine.data?.reservations.find((t) => t.id === tripId);
   const audit = useLive<{ records: AuditRecord[] }>(
     trip ? `/reservations/${trip.id}/audit` : null, session.token, version);
   const failed = trip?.sentToVenue[0]?.status === "FAILED" ? trip.sentToVenue.filter((x) => x.status === "FAILED") : [];
@@ -36,7 +36,7 @@ export function Channel({ session, version }: { session: Session; version: numbe
   );
 }
 
-const PREFIX: Partial<Record<AuditRecord["event"], string>> = { ETA_SHARED: "Shared: ", BOOKING_CHANGED: "Booking changed: " };
+const PREFIX: Partial<Record<AuditRecord["event"], string>> = { ETA_SHARED: "Shared: ", BOOKING_CHANGED: "Booking changed: ", VENUE_CHANGED: "Booking changed: " };
 
 export function ConsentLog({ records }: { records: AuditRecord[] }) {
   return (
