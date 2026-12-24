@@ -31,7 +31,12 @@ export function Restaurant({ session, version }: { session: Session; version: nu
           {bookings.map((row) => (
             <tr key={row.id} className={row.status.toLowerCase()}>
               <td><b>{row.scheduledTime}</b></td>
-              <td>{row.guestName}</td>
+              <td>
+                {row.guestName}
+                {row.guestChange && (
+                  <small className="change">Changed at {row.guestChange.time}: {row.guestChange.detail}</small>
+                )}
+              </td>
               <td>{row.partySize}</td>
               <td>{row.eta && row.status !== "COMPLETED" ? row.eta : <span className="muted">{row.status === "COMPLETED" ? "" : "not shared"}</span>}</td>
               <td>

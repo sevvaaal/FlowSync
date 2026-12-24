@@ -71,8 +71,8 @@ main {
 /* Guest app */
 .phone { border: 1.5px solid var(--ink); border-radius: 32px; overflow: hidden; background: #fff; min-height: 640px; }
 .booking { display: grid; gap: 16px; padding: 28px 22px; }
-.booking label, .rules label { display: grid; gap: 4px; font-weight: 600; font-size: 0.9375rem; }
-.booking select, .booking input { width: 100%; font-weight: 400; }
+.booking label, .change-form label, .rules label { display: grid; gap: 4px; font-weight: 600; font-size: 0.9375rem; }
+.booking select, .booking input, .change-form select, .change-form input { width: 100%; font-weight: 400; }
 .pair { display: grid; grid-template-columns: 1fr 96px; gap: 12px; }
 .choice legend { font-weight: 600; font-size: 0.9375rem; margin-bottom: 4px; }
 .choice div { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
@@ -87,6 +87,9 @@ main {
 .trip-head.cancelled { background: var(--line); }
 .approx { font-weight: 600; }
 .prompt { background: var(--lilac); border-radius: 16px; padding: 16px; display: grid; gap: 10px; }
+.change-form { display: grid; gap: 12px; border: 1.5px solid var(--ink); border-radius: 16px; padding: 16px; }
+.trip-foot { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.change { display: block; color: var(--soft); font-size: 0.875rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .map { height: 230px; border-radius: 14px; border: 1.5px solid var(--ink); background: #e9e6de; isolation: isolate; }
 .map .leaflet-tile-pane { filter: saturate(0.55); }

@@ -25,13 +25,15 @@ Then open <http://localhost:8000>. Every start, and the **Start over** button, b
 The blue bar on top controls the demo: clock speed, traffic, and two failures you can switch on. The clock stops by
 itself when the guest or the restaurant has a new question to answer.
 
-## Four stories to show
+## Five stories to show
 
 1. **Ask first.** Book with *Ask me*, run the clock at 120×, and switch traffic to *Heavy* after the guest leaves. The
    guest sees the delay; the restaurant sees nothing. Choose *Share it*, and the restaurant can hold the table.
 2. **Private.** Do the same with *Private*. The guest is warned, and the restaurant still sees a normal booking.
 3. **New time.** Switch traffic to *Jam*. The restaurant offers another time, and the booking moves only if the guest accepts.
-4. **Failures.** *Maps API down* keeps the last arrival time and marks it as approximate. *Alerts blocked* makes the
+4. **Change of plan.** Choose *Change booking* and pick another time or party size. The departure time, the seats and the
+   restaurant's list follow at once. An old delay, and what was shared about it, ends with the old time.
+5. **Failures.** *Maps API down* keeps the last arrival time and marks it as approximate. *Alerts blocked* makes the
    alert fail: it is retried three times in 90 seconds, then the guest is told to call.
 
 ## What is real and what is simulated

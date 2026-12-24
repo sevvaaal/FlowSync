@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  api, type Session, type SharingMode, type Slot, type TransportMode, type Trip, useAction, useLive, type Venue,
+  api, type ApiError, type Session, type SharingMode, type Slot, type TransportMode, type Trip, useAction, useLive, type Venue,
 } from "./api";
 import { ArrivalRuler } from "./ArrivalRuler";
 import { RouteMap } from "./RouteMap";
@@ -118,17 +118,71 @@ function BookingForm({ token, version, onBooked }: { token: string; version: num
       <Choice legend="Share my arrival time" value={sharing} onChange={setSharing}
         options={(Object.keys(SHARING) as SharingMode[]).map((k) => [k, SHARING[k].label])} />
       <p className="hint">{SHARING[sharing].hint} Your location is never shared.</p>
-      {booking.error && (
-        <div className="error" role="alert">
-          {booking.error.message}
-          {booking.error.freeSlots?.map((s) => (
-            <button type="button" key={s.slotId} onClick={() => { setSlotId(s.slotId); booking.clear(); }}>
-              Try {s.time}
-            </button>
-          ))}
-        </div>
-      )}
+      <SlotError error={booking.error} onPick={(id) => { setSlotId(id); booking.clear(); }} />
       <button className="primary" disabled={booking.busy || !slot}>Book table</button>
+    </form>
+  );
+}
+
+/** The server's answer, with a button for each nearby time that is free. */
+function SlotError({ error, onPick }: { error: ApiError | null; onPick: (slotId: string) => void }) {
+  if (!error) return null;
+  return (
+    <div className="error" role="alert">
+      {error.message}
+      {error.freeSlots?.map((s) => (
+        <button type="button" key={s.slotId} onClick={() => onPick(s.slotId)}>Try {s.time}</button>
+      ))}
+    </div>
+  );
+}
+
+function ChangeForm({ trip, token, onSaved, onClose }: {
+  trip: Trip;
+  token: string;
+  onSaved: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const venues = useLive<{ businesses: Venue[] }>("/businesses", token, 0);
+  const [slotId, setSlotId] = useState(trip.slotId);
+  const [party, setParty] = useState(trip.partySize);
+  const saving = useAction();
+  const slots = venues.data?.businesses.find((v) => v.businessId === trip.businessId)?.slots;
+  if (!slots) return null;
+  // The seats of this booking are free again for its own guest.
+  const free = (s: Slot) => s.remainingCapacity + (s.slotId === trip.slotId ? trip.partySize : 0);
+  const changed = slotId !== trip.slotId || party !== trip.partySize;
+  return (
+    <form
+      className="change-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void saving.run(async () => {
+          await api("PATCH", `/reservations/${trip.id}`, token, { slotId, partySize: party });
+          await onSaved();
+          onClose();
+        });
+      }}
+    >
+      <h3>Change booking</h3>
+      <div className="pair">
+        <label>
+          Time tonight
+          <select autoFocus value={slotId} onChange={(e) => setSlotId(e.target.value)}>
+            {slots.map((s) => <option key={s.slotId} value={s.slotId}>{s.time} ({free(s)} seats)</option>)}
+          </select>
+        </label>
+        <label>
+          Guests
+          <input type="number" required min={1} max={12} value={party || ""}
+            onChange={(e) => setParty(Number(e.target.value))} />
+        </label>
+      </div>
+      <SlotError error={saving.error} onPick={(id) => { setSlotId(id); saving.clear(); }} />
+      <div className="actions">
+        <button className="primary" disabled={!changed || saving.busy}>Save changes</button>
+        <button type="button" disabled={saving.busy} onClick={onClose}>Keep as it is</button>
+      </div>
     </form>
   );
 }
@@ -149,6 +203,7 @@ function TripView({ trip, token, reload, onClose }: {
   onClose: () => void;
 }) {
   const action = useAction();
+  const [changing, setChanging] = useState(false);
   const send = (method: string, path: string, body?: unknown) =>
     action.run(async () => {
       await api(method, path, token, body);
@@ -208,6 +263,10 @@ function TripView({ trip, token, reload, onClose }: {
 
       {action.error && <p className="error" role="alert">{action.error.message}</p>}
 
+      {changing && trip.canChange && (
+        <ChangeForm trip={trip} token={token} onSaved={reload} onClose={() => setChanging(false)} />
+      )}
+
       {!closed && (
         <>
           <RouteMap tripId={trip.id} token={token} progress={trip.progress} confidence={trip.etaConfidence} />
@@ -234,9 +293,15 @@ function TripView({ trip, token, reload, onClose }: {
       {closed ? (
         <button className="primary" onClick={onClose}>Book another table</button>
       ) : (
-        <button className="quiet" disabled={action.busy} onClick={() => send("POST", `/reservations/${trip.id}/cancel`)}>
-          Cancel booking
-        </button>
+        <div className="trip-foot">
+          {trip.canChange && !changing && (
+            <button className="quiet" onClick={() => setChanging(true)}>Change booking</button>
+          )}
+          <button className="quiet" disabled={action.busy}
+            onClick={() => send("POST", `/reservations/${trip.id}/cancel`)}>
+            Cancel booking
+          </button>
+        </div>
       )}
     </div>
   );

@@ -9,6 +9,9 @@ export type LogLine = { id: string; time: string; status: "DELIVERED" | "FAILED"
 
 export type Trip = {
   id: string;
+  businessId: string;
+  slotId: string;
+  canChange: boolean;
   status: string;
   scheduledTime: string;
   currentEta: string;
@@ -43,6 +46,7 @@ export type BoardRow = {
   canRelease: boolean;
   alert: { receivedAt: string; answerBy: string; graceRuleApplied: boolean } | null;
   proposedTime: string | null;
+  guestChange: { time: string; detail: string } | null;
   freeSlots: Slot[];
 };
 
@@ -54,7 +58,7 @@ export type Board = {
 
 export type AuditRecord = {
   recordId: string;
-  event: "CONSENT_SET" | "ETA_SHARED" | "STATUS_CHANGED";
+  event: "CONSENT_SET" | "ETA_SHARED" | "STATUS_CHANGED" | "BOOKING_CHANGED";
   changedAt: string;
   detail: string;
 };

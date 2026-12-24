@@ -35,7 +35,7 @@ export function Channel({ session, version }: { session: Session; version: numbe
         {records.slice(0, 9).map((r) => (
           <li key={r.recordId} className={r.event.toLowerCase()}>
             <time>{r.changedAt}</time>
-            <span>{r.event === "ETA_SHARED" ? `Shared: ${r.detail}` : r.detail}</span>
+            <span>{r.event === "ETA_SHARED" ? `Shared: ${r.detail}` : r.event === "BOOKING_CHANGED" ? `Booking changed: ${r.detail}` : r.detail}</span>
           </li>
         ))}
       </ol>
