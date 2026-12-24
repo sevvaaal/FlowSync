@@ -3,17 +3,16 @@ never a specific maps API."""
 
 import math
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from .errors import ApiError
+from .geometry import Path, Point, distance_km, path_after
 
 VENUE_BUFFER_MIN = 5  # parking and walking in (UC-02, step 4)
 ROAD_FACTOR = 1.35  # roads are longer than the straight line
 SPEED_KMH = {"DRIVE": 28.0, "TRANSIT": 24.0, "WALK": 4.8}
-TRAFFIC = {"CLEAR": 1.0, "HEAVY": 1.4, "JAM": 2.0}
-
-Point = tuple[float, float]
+TRAFFIC = {"CLEAR": 1.0, "HEAVY": 1.6, "JAM": 2.2}
 
 
 class RouteUnavailable(Exception):
@@ -25,6 +24,13 @@ class Route:
     duration_min: float
     congestion: str
     traffic_delay_min: float
+    path: Path = ()
+    source: str = "ESTIMATE"  # or "OSM": real roads
+
+    def after(self, share: float) -> "Route":
+        """The rest of the route once `share` (0 to 1) of it is done."""
+        return replace(self, duration_min=self.duration_min * (1 - share),
+                       traffic_delay_min=self.traffic_delay_min * (1 - share), path=path_after(self.path, share))
 
 
 @dataclass(frozen=True)
@@ -48,9 +54,7 @@ def parse_point(text: str) -> Point:
 
 
 def road_km(a: Point, b: Point) -> float:
-    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
-    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
-    return 6371 * 2 * math.asin(math.sqrt(h)) * ROAD_FACTOR
+    return distance_km(a, b) * ROAD_FACTOR
 
 
 class RouteProvider(ABC):
@@ -68,21 +72,38 @@ class World:
 
 
 class SimulatedMapsAdapter(RouteProvider):
-    """Stands in for the real maps API. Only driving is affected by traffic."""
+    """Stands in for the maps API when there is no internet, and in the tests:
+    average speed over the straight line."""
 
-    def __init__(self, world: World):
+    def fetch_route(self, origin: Point, dest: Point, mode: str) -> Route:
+        return Route(road_km(origin, dest) / SPEED_KMH[mode] * 60, "CLEAR", 0, (origin, dest))
+
+
+class DemoConditions(RouteProvider):
+    """Puts the operator's traffic and outages on top of a maps API. Only
+    driving is affected by traffic."""
+
+    def __init__(self, maps: RouteProvider, world: World):
+        self.maps = maps
         self.world = world
 
     def fetch_route(self, origin: Point, dest: Point, mode: str) -> Route:
         if self.world.maps_down:
             raise RouteUnavailable
-        return self.true_route(origin, dest, mode)
+        return self._with_traffic(self.maps.fetch_route(origin, dest, mode), mode)
 
     def true_route(self, origin: Point, dest: Point, mode: str) -> Route:
-        free_flow = road_km(origin, dest) / SPEED_KMH[mode] * 60
+        """What happens on the road, whether or not the maps API answers."""
+        try:
+            route = self.maps.fetch_route(origin, dest, mode)
+        except RouteUnavailable:
+            route = SimulatedMapsAdapter().fetch_route(origin, dest, mode)
+        return self._with_traffic(route, mode)
+
+    def _with_traffic(self, route: Route, mode: str) -> Route:
         level = self.world.traffic if mode == "DRIVE" else "CLEAR"
-        duration = free_flow * TRAFFIC[level]
-        return Route(duration, level, duration - free_flow)
+        extra = route.duration_min * (TRAFFIC[level] - 1)
+        return replace(route, duration_min=route.duration_min + extra, congestion=level, traffic_delay_min=extra)
 
 
 class FallbackEtaEstimator(RouteProvider):

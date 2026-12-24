@@ -23,6 +23,7 @@ from .models import (AvailabilitySlot, Business, ConsentPreference, ConsentRecor
                      new_id)
 from .monitoring import due_time, latest_plan, open_delay
 from .notifications import delay_minutes
+from .osm import OsmMapsAdapter, RememberedRoutes
 from .platform import Platform
 from .reservations import free_slots, slot_json
 from .routing import VENUE_BUFFER_MIN, parse_point
@@ -246,6 +247,15 @@ def audit_log(reservation_id: str, user: User = Depends(require("GUEST", "ADMIN"
                             for r in rows]}
 
 
+@api.get("/reservations/{reservation_id}/route")
+def trip_route(reservation_id: str, user: User = Depends(guest_only), p: Platform = Depends(get_platform)):
+    """The line on the guest's own map. The restaurant has no access to it."""
+    with p.session() as s:
+        res = p.reservations.owned_by_guest(s, user, reservation_id)
+        route = p.phones.get(res.reservation_id).route()
+        return {"path": route.path, "source": route.source}
+
+
 def own_venue(user: User, business_id: str):
     if user.business_id != business_id:
         raise ApiError(403, "FORBIDDEN", "This restaurant is not yours.")
@@ -348,6 +358,13 @@ def demo_session(role: Literal["guest", "staff"], p: Platform = Depends(get_plat
         return session_json(s.get(User, f"u-{role}"), p.secret)
 
 
+def maps_from_env():
+    """Real roads by default; FLOWSYNC_MAPS=simulated works without internet."""
+    if os.environ.get("FLOWSYNC_MAPS", "osm") == "simulated":
+        return None
+    return RememberedRoutes(OsmMapsAdapter(os.environ.get("FLOWSYNC_OSRM_URL", "https://routing.openstreetmap.de")))
+
+
 def create_app(platform: Platform | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -357,7 +374,7 @@ def create_app(platform: Platform | None = None) -> FastAPI:
 
     app = FastAPI(title="FlowSync demo API", version="0.1.0", lifespan=lifespan)
     app.state.platform = platform or Platform(
-        os.environ.get("FLOWSYNC_DB", str(Path(tempfile.gettempdir()) / "flowsync-demo.db")))
+        os.environ.get("FLOWSYNC_DB", str(Path(tempfile.gettempdir()) / "flowsync-demo.db")), maps=maps_from_env())
 
     @app.exception_handler(ApiError)
     async def on_api_error(_, exc: ApiError):

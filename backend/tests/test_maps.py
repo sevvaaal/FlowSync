@@ -1,0 +1,130 @@
+"""The OpenStreetMap connection, without using the internet."""
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.errors import ApiError
+from app.geometry import locate, path_after, point_along
+from app.main import create_app
+from app.osm import OsmMapsAdapter, RememberedRoutes
+from app.platform import Platform
+from app.routing import Route, RouteUnavailable
+from tests.conftest import Demo
+
+HOME, BRIDGE, VENUE = (41.105, 29.025), (41.045, 29.034), (40.981, 29.026)
+ANSWER = {"code": "Ok", "waypoints": [{"distance": 5}, {"distance": 8}], "routes": [
+    {"duration": 1200, "geometry": {"coordinates": [[p[1], p[0]] for p in (HOME, BRIDGE, VENUE)]}}]}
+
+
+class Server:
+    """A stand-in for the routing server that records what it was asked."""
+
+    def __init__(self, status=200, body=None):
+        self.status, self.body, self.asked = status, ANSWER if body is None else body, []
+
+    def __call__(self, request: httpx.Request):
+        self.asked.append(request.url)
+        return httpx.Response(self.status, json=self.body)
+
+    def adapter(self):
+        return OsmMapsAdapter("https://maps.test", httpx.Client(transport=httpx.MockTransport(self)), pause=0)
+
+
+def test_route_is_read_from_the_server():
+    server = Server()
+    route = server.adapter().fetch_route(HOME, VENUE, "DRIVE")
+    assert server.asked[0].path == "/routed-car/route/v1/driving/29.02500,41.10500;29.02600,40.98100"
+    assert (route.duration_min, route.source) == (30, "OSM")  # 20 min on empty roads
+    assert BRIDGE in route.path and (route.path[0], route.path[-1]) == (HOME, VENUE)
+    assert server.adapter().fetch_route(HOME, VENUE, "WALK").duration_min == 20
+
+
+def test_metro_is_an_estimate():
+    server = Server()
+    assert server.adapter().fetch_route(HOME, VENUE, "TRANSIT").source == "ESTIMATE"
+    assert server.asked == []
+
+
+@pytest.mark.parametrize("status, body", [(503, {}), (429, {"message": "slow down"}), (200, {"code": "Ok"}),
+                                          (200, []), (200, {"code": "Ok", "routes": []})])
+def test_a_broken_answer_counts_as_an_outage(status, body):
+    with pytest.raises(RouteUnavailable):
+        Server(status, body).adapter().fetch_route(HOME, VENUE, "DRIVE")
+
+
+@pytest.mark.parametrize("status, body", [(400, {"code": "NoRoute"}),
+                                          (200, {**ANSWER, "waypoints": [{"distance": 90000}, {"distance": 1}]})])
+def test_no_road_is_the_guests_mistake(status, body):
+    with pytest.raises(ApiError) as error:
+        Server(status, body).adapter().fetch_route(HOME, VENUE, "DRIVE")
+    assert error.value.body["code"] == "NO_ROUTE"
+
+
+def test_one_request_while_the_guest_stays_on_the_route():
+    server = Server()
+    maps = RememberedRoutes(server.adapter())
+    whole = maps.fetch_route(HOME, VENUE, "DRIVE")
+    for share in (0.1, 0.5, 0.9, 1.0):
+        rest = maps.fetch_route(point_along(whole.path, share), VENUE, "DRIVE")
+        assert rest.duration_min == pytest.approx(whole.duration_min * (1 - share), abs=0.05)
+    assert len(server.asked) == 1
+    maps.fetch_route((41.06, 28.98), VENUE, "DRIVE")  # took another road
+    assert len(server.asked) == 2
+
+
+def test_a_dead_server_is_not_asked_again_at_once():
+    clock, server = [100.0], Server(503, {})
+    maps = RememberedRoutes(server.adapter(), now=lambda: clock[0])
+    for _ in range(3):
+        with pytest.raises(RouteUnavailable):
+            maps.fetch_route(HOME, VENUE, "DRIVE")
+    assert len(server.asked) == 1
+    clock[0] += 31
+    server.status, server.body = 200, ANSWER
+    assert maps.fetch_route(HOME, VENUE, "DRIVE").source == "OSM"
+
+
+def test_geometry():
+    path = (HOME, BRIDGE, VENUE)
+    for share in (0, 0.3, 0.7, 1):
+        off, done = locate(path, point_along(path, share))
+        assert off < 0.02 and done == pytest.approx(share, abs=0.002)
+    assert path_after(path, 0) == path
+    assert locate(path, (41.045, 29.10))[0] > 4
+
+
+def osm_demo(tmp_path, clock_start, server):
+    platform = Platform(str(tmp_path / "osm.db"), start=clock_start, maps=RememberedRoutes(server.adapter()))
+    return Demo(TestClient(create_app(platform)), platform)
+
+
+@pytest.fixture
+def start(demo):
+    return demo.platform.clock.now
+
+
+def test_a_whole_trip_on_real_roads(tmp_path, start):
+    server = Server()
+    demo = osm_demo(tmp_path, start, server)
+    asked = len(server.asked)
+    rid = demo.booked("AUTO_SHARE")
+    route = demo.call("guest", "GET", f"/reservations/{rid}/route").json()
+    assert route["source"] == "OSM" and list(BRIDGE) in route["path"]
+    assert demo.guest(rid)["departureAt"] == "19:25"
+    demo.drive_into_jam(rid)
+    demo.until(lambda: demo.guest(rid)["status"] == "COMPLETED")
+    assert len(server.asked) == asked + 1
+
+
+def test_only_the_guest_sees_the_route(demo):
+    rid = demo.booked("AUTO_SHARE")
+    assert demo.call("staff", "GET", f"/reservations/{rid}/route").status_code == 403
+    assert demo.call(None, "GET", f"/reservations/{rid}/route").status_code == 401
+
+
+def test_booking_works_when_the_real_maps_are_down(tmp_path, start):
+    demo = osm_demo(tmp_path, start, Server(503, {}))
+    rid = demo.booked()
+    assert demo.guest(rid)["etaConfidence"] == "LOW"
+    assert demo.call("guest", "GET", f"/reservations/{rid}/route").json()["source"] == "ESTIMATE"

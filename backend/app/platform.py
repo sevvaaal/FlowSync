@@ -14,13 +14,14 @@ from .monitoring import DelayDetectorService, MonitoringService
 from .notifications import GuestAlertObserver, SimulatedGateway, VenueAlertObserver, VenueDispatcher
 from .phones import Phones
 from .reservations import ReservationService
-from .routing import FallbackEtaEstimator, RoutingService, SimulatedMapsAdapter, World
+from .routing import DemoConditions, FallbackEtaEstimator, RouteProvider, RoutingService, SimulatedMapsAdapter, World
 from .seed import seed
 
 
 class Platform:
-    def __init__(self, db_path: str, start: datetime | None = None):
+    def __init__(self, db_path: str, start: datetime | None = None, maps: RouteProvider | None = None):
         self.db_path = db_path
+        self.maps = maps or SimulatedMapsAdapter()
         self.start = start
         self.secret = secrets.token_hex(32)
         self.step_lock = threading.RLock()
@@ -37,7 +38,7 @@ class Platform:
             self.waiting: set[tuple] = set()
             self._sessions = make_session_factory(self.db_path)
             self.locks = SlotLocks()
-            maps = SimulatedMapsAdapter(self.world)
+            maps = DemoConditions(self.maps, self.world)
             self.phones = Phones(maps)
             self.routing = RoutingService(maps, FallbackEtaEstimator())
             self.dispatcher = VenueDispatcher(SimulatedGateway(self.world))

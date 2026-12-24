@@ -3,11 +3,12 @@ one position at a time, uses it for one calculation and keeps nothing."""
 
 from datetime import datetime, timedelta
 
-from .routing import VENUE_BUFFER_MIN, Point, SimulatedMapsAdapter
+from .geometry import Point, point_along
+from .routing import VENUE_BUFFER_MIN, DemoConditions, Route
 
 
 class Phone:
-    def __init__(self, adapter: SimulatedMapsAdapter, start: Point, dest: Point, mode: str):
+    def __init__(self, adapter: DemoConditions, start: Point, dest: Point, mode: str):
         self.adapter, self.start, self.dest, self.mode = adapter, start, dest, mode
         self.progress = 0.0
         self.last_move: datetime | None = None
@@ -20,13 +21,17 @@ class Phone:
     def depart(self, now: datetime):
         self.last_move = self.last_move or now
 
+    def route(self) -> Route:
+        """The whole trip, from the start point to the restaurant."""
+        return self.adapter.true_route(self.start, self.dest, self.mode)
+
     def position(self) -> Point:
-        return tuple(a + (b - a) * self.progress for a, b in zip(self.start, self.dest))
+        return point_along(self.route().path, self.progress)
 
     def move(self, now: datetime):
         if not self.departed or self.parked_at:
             return
-        whole_trip = self.adapter.true_route(self.start, self.dest, self.mode).duration_min
+        whole_trip = self.route().duration_min
         minutes = (now - self.last_move).total_seconds() / 60
         self.last_move = now
         self.progress = min(1.0, self.progress + minutes / max(whole_trip, 0.5))
@@ -38,7 +43,7 @@ class Phone:
 
 
 class Phones:
-    def __init__(self, adapter: SimulatedMapsAdapter):
+    def __init__(self, adapter: DemoConditions):
         self.adapter = adapter
         self._phones: dict[str, Phone] = {}
 
