@@ -1,7 +1,7 @@
-import { inPage, onStart } from "@server";
+import { inPage, onStart, type StartState } from "@server";
 import { useEffect, useState } from "react";
 import { AccountPage } from "./AccountPage";
-import { useLiveVersion } from "./api";
+import { type Session, useLiveVersion } from "./api";
 import { Home } from "./Home";
 import { Stage } from "./Stage";
 
@@ -18,24 +18,47 @@ function useHash(): string {
   return hash;
 }
 
+const KEY = "flowsync:session";
+
+/** The session lives in this browser tab only and ends when the tab closes. */
+function useSession() {
+  const [session, setSession] = useState<Session | null>(() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(KEY) ?? "null");
+    } catch {
+      return null;
+    }
+  });
+  const save = (next: Session | null) => {
+    if (next) sessionStorage.setItem(KEY, JSON.stringify(next));
+    else sessionStorage.removeItem(KEY);
+    setSession(next);
+    window.scrollTo(0, 0);
+  };
+  return [session, save] as const;
+}
+
 export function App() {
-  const [start, setStart] = useState<{ ready: boolean; error?: string }>({ ready: !inPage });
+  const [start, setStart] = useState<StartState>({ ready: !inPage });
+  const [session, setSession] = useSession();
+  const [ended, setEnded] = useState(false);
   useEffect(() => onStart(setStart), []);
   const version = useLiveVersion();
   const hash = useHash();
-  if (!["#/demo", "#/guest", "#/restaurant", "#/admin"].includes(hash)) return <Home {...start} />;
+  const demo = hash === "#/demo"; // both screens with the demo controls, for presentations
+  if (!demo && !session) {
+    return <Home start={start} ended={ended} onSession={(next) => { setEnded(false); setSession(next); }} />;
+  }
   if (!start.ready) return <Starting error={start.error} />;
-  if (hash === "#/guest") return <AccountPage key="guest" role="GUEST" version={version} />;
-  if (hash === "#/restaurant") return <AccountPage key="staff" role="STAFF" version={version} />;
-  if (hash === "#/admin") return <AccountPage key="admin" role="ADMIN" version={version} />;
-  return <Stage version={version} />;
+  if (demo || !session) return <Stage version={version} />;
+  return <AccountPage session={session} version={version} onLeave={(byServer) => { setEnded(byServer); setSession(null); }} />;
 }
 
 /** Only on GitHub Pages, while the backend is downloaded into the browser. */
 function Starting({ error }: { error?: string }) {
   return (
     <main className="starting">
-      <h1><a href="#/">FlowSync</a></h1>
+      <h1>FlowSync</h1>
       {error ? (
         <p className="error" role="alert">{error}</p>
       ) : (

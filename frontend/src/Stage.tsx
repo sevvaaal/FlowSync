@@ -52,7 +52,7 @@ export function Stage({ version }: { version: number }) {
         </main>
       )}
       <footer className="links">
-        One screen at a time: <a href="#/guest">Guest app</a> <a href="#/restaurant">Restaurant dashboard</a> <a href="#/admin">Administrator</a>
+        <a href="#/">Sign-in page</a>
         <span className="note">Student project. All restaurants and guests are invented.</span>
       </footer>
     </>
