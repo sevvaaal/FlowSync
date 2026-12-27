@@ -110,7 +110,8 @@ def test_new_time_needs_the_restaurant(demo):
 
 
 def test_a_declined_time_changes_nothing(demo):
-    rid = late(demo)
+    rid = demo.booked("PRIVATE")
+    demo.drive_into_jam(rid, "HEAVY")
     slot = demo.guest(rid)["timeOptions"][0]
     demo.call("guest", "POST", f"/reservations/{rid}/time-request", slotId=slot["slotId"])
     staff(demo, rid, "DECLINE_TIME")
@@ -122,7 +123,8 @@ def test_a_declined_time_changes_nothing(demo):
 def test_time_requests_are_checked(demo):
     rid = demo.booked("PRIVATE")
     assert ask(demo, rid, "2030").json()["code"] == "NOT_OFFERED"  # on time
-    demo.drive_into_jam(rid)
+    demo.drive_into_jam(rid, "HEAVY")
+    assert ask(demo, rid, "2045").json()["code"] == "NOT_OFFERED"  # more than 30 minutes later
     assert ask(demo, rid, "2000").json()["code"] == "NOT_OFFERED"
     assert ask(demo, rid, "2100", who="staff").status_code == 403
     slot = demo.guest(rid)["timeOptions"][0]
@@ -134,7 +136,7 @@ def test_time_requests_are_checked(demo):
 
 def test_the_faster_route_ends_an_open_request(demo):
     rid = demo.booked("PRIVATE", slot="2015")
-    demo.drive_into_jam(rid)
+    demo.drive_into_jam(rid, "HEAVY")
     slot = demo.guest(rid)["timeOptions"][0]
     demo.call("guest", "POST", f"/reservations/{rid}/time-request", slotId=slot["slotId"])
     answer_route(demo, rid, True)

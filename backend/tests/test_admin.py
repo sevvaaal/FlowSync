@@ -16,7 +16,7 @@ def test_admin_proves_what_was_shared(admin):
     rid = admin.booked("AUTO_SHARE")
     admin.drive_into_jam(rid)
     row = next(b for b in admin.call("admin", "GET", "/admin/bookings").json()["bookings"] if b["id"] == rid)
-    assert (row["guestName"], row["businessName"], row["scheduledTime"]) == ("Demo Guest", "Moda Sofrası", "20:00")
+    assert (row["guestName"], row["businessName"], row["scheduledTime"]) == ("Deniz A.", "Moda Sofrası", "20:00")
     log = admin.call("admin", "GET", f"/reservations/{rid}/audit").json()["records"]
     assert len(log) == row["records"] > 1
     assert {"CONSENT_SET", "ETA_SHARED"} <= {r["event"] for r in log} and all(r["changedAt"] for r in log)

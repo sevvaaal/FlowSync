@@ -22,14 +22,15 @@ from .admin import Register
 from .auth import current_user, get_platform, hash_password, read_token, require, session_json, verify_password
 from .clock import day_name, hhmm
 from .errors import ApiError
-from .models import (AvailabilitySlot, Business, ConsentPreference, ConsentRecord, NotificationLog, Reservation, User,
-                     new_id)
+from .models import (AvailabilitySlot, Business, ConsentPreference, ConsentRecord, NotificationLog, Reservation, ServiceCategory,
+                     User, new_id)
 from .monitoring import arrival, due_time, latest_plan, open_delay, route_offer, time_requests
 from .notifications import delay_minutes
 from .osm import OsmMapsAdapter, RememberedRoutes
 from .platform import Platform
-from .reservations import free_slots, slot_json
-from .routing import VENUE_BUFFER_MIN, parse_point
+from .reservations import free_slots, may_depart, slot_json
+from .routing import TRAFFIC, VENUE_BUFFER_MIN, SimulatedMapsAdapter, parse_point
+from .seed import GUESTS, staff_of
 
 SharingMode = Literal["AUTO_SHARE", "ASK_FIRST", "PRIVATE"]
 TransportMode = Literal["DRIVE", "TRANSIT", "WALK"]
@@ -95,8 +96,22 @@ class DemoSettings(BaseModel):
 
 
 class Advance(BaseModel):
-    minutes: int = Field(ge=1, le=60)
+    minutes: int = Field(ge=1, le=120)
+    untilEvent: bool = False  # stop at the next message about a booking that is not sample data
 
+
+class TripPlan(BaseModel):
+    slotId: str
+    origin: str
+    transportMode: TransportMode
+
+
+class Preference(BaseModel):
+    sharingMode: SharingMode
+
+
+# The places a guest can start from on the screens.
+STARTS = {"Maslak": (41.1050, 29.0250), "Beşiktaş": (41.0430, 29.0070), "Ataşehir": (40.9920, 29.1240)}
 
 api = APIRouter(prefix="/api/v1")
 guest_only = require("GUEST")
@@ -218,12 +233,56 @@ def logout(claims: dict = Depends(read_token), p: Platform = Depends(get_platfor
 @api.get("/businesses")
 def list_businesses(date: Day | None = None, _: User = Depends(current_user), p: Platform = Depends(get_platform)):
     """The restaurants with their free times on one day."""
+    roads = SimulatedMapsAdapter()  # a rough time for the list, without a request to the maps service
+
+    def drive_times(b: Business) -> dict:
+        return {name: round(roads.fetch_route(at, (b.latitude, b.longitude), "DRIVE").duration_min * TRAFFIC[p.world.traffic])
+                for name, at in STARTS.items()}
+
     start, end = whole_day(date or p.clock.now.date())
     with p.session() as s:
         return {"now": hhmm(p.clock.now), "date": start.date().isoformat(), "days": open_days(p, s, p.clock.now), "businesses": [
-            {"businessId": b.business_id, "name": b.name, "address": b.address,
+            {"businessId": b.business_id, "name": b.name, "address": b.address, "food": food,
+             "position": [b.latitude, b.longitude], "driveMinutes": drive_times(b),
              "slots": [slot_json(x) for x in free_slots(s, b.business_id, 0, max(p.clock.now, start), end, 99)]}
-            for b in s.scalars(select(Business))]}
+            for b, food in s.execute(select(Business, ServiceCategory.name).join(ServiceCategory))]}
+
+
+@api.post("/routes/plan")
+def plan_trip(body: TripPlan, _: User = Depends(guest_only), p: Platform = Depends(get_platform)):
+    """When to leave, before the guest books. Nothing is saved."""
+    with p.session() as s:
+        slot = s.get(AvailabilitySlot, body.slotId)
+        if slot is None:
+            raise ApiError(404, "NOT_FOUND", "This time does not exist.")
+        venue, start = s.get(Business, slot.business_id), slot.start_time
+        dest = (venue.latitude, venue.longitude)
+    eta = p.routing.calculate_eta(parse_point(body.origin), dest, body.transportMode, p.clock.now, start, departed=False)
+    return {"departureAt": hhmm(eta.departure), "durationMin": eta.duration_min, "confidence": eta.confidence}
+
+
+@api.get("/preferences")
+def preferences(user: User = Depends(guest_only), p: Platform = Depends(get_platform)):
+    with p.session() as s:
+        return {"sharingMode": own_preference(s, user).default_sharing_mode}
+
+
+@api.patch("/preferences")
+def change_preferences(body: Preference, user: User = Depends(guest_only), p: Platform = Depends(get_platform)):
+    """What the next booking starts with. Bookings that exist do not change."""
+    with p.session() as s:
+        row = own_preference(s, user)
+        row.default_sharing_mode, row.updated_at = body.sharingMode, p.clock.now
+    return body
+
+
+def own_preference(s, user: User) -> ConsentPreference:
+    return s.scalar(select(ConsentPreference).where(ConsentPreference.user_id == user.user_id))
+
+
+@api.post("/reservations/{reservation_id}/depart")
+def depart(reservation_id: str, user: User = Depends(guest_only), p: Platform = Depends(get_platform)):
+    return p.reservations.depart(user, reservation_id)
 
 
 @api.get("/reservations")
@@ -327,6 +386,7 @@ def guest_view(p: Platform, s, res: Reservation) -> dict:
         "departureAt": hhmm(plan.recommended_departure), "durationMin": plan.estimated_duration_min,
         "transportMode": res.transport_mode, "sharingMode": res.sharing_mode,
         "sharedEta": hhmm(res.shared_eta), "departed": bool(phone and phone.departed),
+        "reminded": bool(res.reminded), "canDepart": may_depart(s, res, phone, p.clock.now),
         "progress": round(phone.progress, 3) if phone else 0,
         "consentPrompt": {"delayId": delay.delay_id, "expiresAt": hhmm(delay.prompt_expires_at)} if pending else None,
         "proposal": {"time": hhmm(offers[0].alternative_slot_time)} if offers else None,
@@ -353,7 +413,10 @@ def venue_view(p: Platform, s, res: Reservation) -> dict:
                       .order_by(text("consent_records.rowid DESC")).limit(1))
     change = change if change and change.event == "BOOKING_CHANGED" else None
     asked = time_requests(s, res)
-    slots = free_slots(s, res.slot.business_id, res.party_size, max(p.clock.now, res.scheduled_time)) if active else []
+    slots = free_slots(s, res.slot.business_id, res.party_size, max(p.clock.now, res.scheduled_time), limit=99) if active else []
+    if res.shared_eta:  # only times that solve the delay
+        grace = timedelta(minutes=s.get(Business, res.slot.business_id).default_grace_minutes)
+        slots = [x for x in slots if x.start_time + grace >= res.shared_eta]
     return {
         "id": res.reservation_id, "guestName": res.user.full_name, "partySize": res.party_size,
         "scheduledTime": hhmm(res.scheduled_time), "status": p.reservations.status_for_venue(s, res),
@@ -401,8 +464,14 @@ def demo_change(body: DemoSettings, p: Platform = Depends(get_platform)):
 @demo.post("/advance")
 def demo_advance(body: Advance, p: Platform = Depends(get_platform)):
     p.trial = None
+    def messages():
+        with p.session() as s:
+            return s.scalar(select(func.count()).select_from(NotificationLog).join(Reservation).where(
+                Reservation.user_id.not_in([user_id for user_id, *_ in GUESTS[1:]])))
+
+    before = messages() if body.untilEvent else 0
     for _ in range(body.minutes * 2):
-        if p.step():
+        if p.step() or (body.untilEvent and messages() != before):
             p.speed = 0
             break
     return demo_json(p)
@@ -415,15 +484,25 @@ def demo_reset(p: Platform = Depends(get_platform)):
 
 
 @demo.post("/session/{role}")
-def demo_session(role: Literal["guest", "staff", "admin"], p: Platform = Depends(get_platform)):
+def demo_session(role: Literal["guest", "staff", "admin"], business: str = "b-moda", p: Platform = Depends(get_platform)):
     with p.session() as s:
-        return session_json(s.get(User, f"u-{role}"), p.secret)
+        user = s.get(User, staff_of(business)[0] if role == "staff" else f"u-{role}")
+        if user is None:
+            raise ApiError(404, "NOT_FOUND", "There is no such restaurant.")
+        return session_json(user, p.secret)
+
+
+@demo.get("/restaurants")
+def demo_restaurants(p: Platform = Depends(get_platform)):
+    """For the list of sample accounts on the sign-in page."""
+    with p.session() as s:
+        return [{"businessId": b.business_id, "name": b.name} for b in s.scalars(select(Business))]
 
 
 @demo.post("/trial/{role}")
 def demo_trial(role: Literal["guest", "staff"], p: Platform = Depends(get_platform)):
     p.join_trial(role)
-    return demo_session(role, p)
+    return demo_session(role, p=p, business="b-moda")
 
 
 def maps_from_env():

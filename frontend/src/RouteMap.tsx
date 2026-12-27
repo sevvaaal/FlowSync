@@ -1,8 +1,7 @@
 import L from "leaflet";
 import { useEffect, useRef } from "react";
-import { useLive } from "./api";
+import { type Point, useLive } from "./api";
 
-type Point = [number, number];
 type TripRoute = { path: Point[]; source: "OSM" | "ESTIMATE" };
 
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";

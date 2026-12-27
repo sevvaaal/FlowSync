@@ -11,7 +11,7 @@ ACTIVE = ("CONFIRMED", "OVERDUE", "DELAY_HOLD", "RESCHEDULED")
 
 
 def new_id(prefix: str) -> str:
-    return f"{prefix}-{secrets.token_hex(3)}"
+    return f"{prefix}-{secrets.token_hex(6)}"
 
 
 class Base(DeclarativeBase):

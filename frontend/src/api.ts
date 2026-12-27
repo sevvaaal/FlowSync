@@ -4,7 +4,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export type SharingMode = "AUTO_SHARE" | "ASK_FIRST" | "PRIVATE";
 export type TransportMode = "DRIVE" | "TRANSIT" | "WALK";
 export type Slot = { slotId: string; time: string; remainingCapacity: number };
-export type Venue = { businessId: string; name: string; address: string; slots: Slot[] };
+export type Point = [number, number]; // latitude, longitude
+export type Venue = {
+  businessId: string;
+  name: string;
+  address: string;
+  food: string;
+  position: Point;
+  driveMinutes: Record<string, number>; // rough times, by start point
+  slots: Slot[];
+};
 export type Day = { date: string; label: string };
 export type Venues = { date: string; days: Day[]; businesses: Venue[] };
 export type Session = { token: string; role: "GUEST" | "STAFF" | "ADMIN"; userId: string; fullName: string; businessId: string | null; trial?: boolean };
@@ -31,6 +40,8 @@ export type Trip = {
   sharingMode: SharingMode;
   sharedEta: string | null;
   departed: boolean;
+  reminded: boolean;
+  canDepart: boolean;
   progress: number;
   consentPrompt: { delayId: string; expiresAt: string } | null;
   proposal: { time: string } | null;

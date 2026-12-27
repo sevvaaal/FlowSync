@@ -11,7 +11,7 @@ This is a student project in progress. All restaurants and guests are invented.
 | Part | What it is | How to open it |
 | --- | --- | --- |
 | **Demo** (`backend/`, `frontend/`) | The working system: server, database, real map, three kinds of accounts | <https://sevvaaal.github.io/FlowSync/> or `./start.sh` |
-| **Prototype** (`prototype/`) | The main screens in plain HTML, CSS and JavaScript, with 15 restaurants | Open `prototype/index.html` |
+| **Prototype** (`prototype/`) | The same screens in plain HTML, CSS and JavaScript, without a server | Open `prototype/index.html` |
 | **Wireframes** (`wireframes/`) | 11 sketches of the screens | Open `wireframes/index.html` |
 
 ## What works now
@@ -23,8 +23,8 @@ This is a student project in progress. All restaurants and guests are invented.
 | Book a table, with free times nearby if a time is full | Yes | Yes |
 | Cancel a booking | Yes | Yes |
 | Change the restaurant, day, time or party size | Yes | No |
-| Search restaurants by name, food and district | No | Yes |
-| Restaurants | 2 | 15 |
+| Search restaurants by name, food and district, with a map | Yes | Yes |
+| Restaurants | 15 | 15 |
 | Departure time by car, metro or on foot, and a reminder to leave | Yes | Yes |
 | Delay detection, and a faster route to accept or decline | Yes | Yes |
 | *Share*, *Ask me* or *Private* for each booking, with a log of what was shared | Yes | Yes |
@@ -32,6 +32,8 @@ This is a student project in progress. All restaurants and guests are invented.
 | Administrator: accounts and consent records | Yes | No |
 | Retries when an alert fails, and an approximate arrival time when the maps are down | Yes | No |
 | Map | OpenStreetMap | A sketch |
+
+Both have the same pages, the same words and the same sample evening. The demo has a server and real roads behind them.
 
 Not built: calendar sync, weekly reports, offline use of the demo, trips with several stops, and businesses other than
 restaurants. Response time with many users, availability and battery use have not been measured.
@@ -68,14 +70,14 @@ dashboard like real users, sign in to them in two tabs:
 | Account | Opens |
 | --- | --- |
 | `guest@flowsync.test`, or create an account | Guest app |
-| `staff@flowsync.test` (Moda Sofrası) or `staff2@flowsync.test` (Karaköy Balıkhane) | Restaurant dashboard |
+| `staff@flowsync.test` (Moda Sofrası), `staff2@flowsync.test` (Karaköy Balıkhane), or one of 13 more | Restaurant dashboard |
 | `admin@flowsync.test` | Administrator |
 
-The links under *Sample accounts* sign in without typing. All of these accounts share the password `DEMO_PASSWORD` in
-`backend/app/seed.py`. New accounts disappear with **Start over**.
+The buttons under *Sample accounts* sign in without typing, as a guest, an administrator or any of the 15 restaurants.
+All of these accounts share the password `DEMO_PASSWORD` in `backend/app/seed.py`. New accounts disappear with **Start over**.
 
-**Outside the trial, the clock stands still until you press *Let time run***, or start it in the demo view. Until then no
-trip begins.
+**Outside the trial, the clock stands still until you move it.** The dark bar at the bottom is not part of the app: it moves
+the clock, jumps to the next event, changes the traffic and starts over. *Both screens* opens the demo view.
 
 The administrator checks consent records (who agreed to what, what was shared, and when), blocks accounts, and adds staff
 accounts. Trip data stays out of this page.
@@ -92,7 +94,7 @@ itself when the guest or the restaurant has a new question to answer.
 ## Six stories to show
 
 1. **Ask first.** Book with *Ask me*, run the clock at 120×, and switch traffic to *Heavy* after the guest leaves. The
-   guest sees the delay; the restaurant sees nothing. Choose *Share it*, and the restaurant can hold the table.
+   guest sees the delay; the restaurant sees nothing. Choose *Tell them*, and the restaurant can hold the table.
 2. **Private.** Do the same with *Private*. The guest is warned, and the restaurant still sees a normal booking.
 3. **Faster route.** Switch traffic to *Jam* on the way from Maslak to Moda. The guest compares the arrival times over
    both Bosphorus bridges. *Take it* changes the route, the map and the arrival time.
@@ -111,7 +113,7 @@ itself when the guest or the restaurant has a new question to answer.
 | Booking with a lock per time slot, so the last seats are sold once | The clock |
 | Delay detection, consent rules, retries, waiting-time rules | The guest's phone moving along the route |
 | Sign-in, roles, and access checks on every endpoint | Push messages (shown on screen, not sent) |
-| Consent and sharing log | The other three bookings of the evening |
+| Consent and sharing log | The other bookings of the evening |
 
 To run on one computer without setup, the demo uses SQLite instead of PostgreSQL, and one process instead of Redis and
 Celery.
@@ -129,6 +131,7 @@ FlowSync sends at most one route request per second, and about one per minute fo
   simulated phone, which stands for the guest's own device, remembers its trip.
 - The traffic control slows down the usual road. The alternative is the second route that OSRM knows, or else the other
   bridge, and it has normal traffic. It is offered to drivers when it saves at least 5 minutes.
+- The list of restaurants shows rough times from the distance. The exact time comes from OSRM once a restaurant is chosen.
 - Without internet the demo still works: it uses average speeds and marks the arrival time as approximate. To choose
   this from the start, run `FLOWSYNC_MAPS=simulated ./start.sh`.
 - Another provider, such as Google Maps with live traffic, would be one more `RouteProvider`. Google requires its
@@ -181,10 +184,12 @@ frontend/src/
   Welcome.tsx       the first page
   SignIn.tsx        sign-in and new accounts
   Trial.tsx         the line that guides a trial
-  Guest.tsx, Restaurant.tsx, Admin.tsx   the three screens
+  Book.tsx          choosing a restaurant, a time and the way there
+  Guest.tsx, Restaurant.tsx, Admin.tsx   the pages of the three kinds of accounts
+  TestControls.tsx  the dark bar that moves the clock
   Stage.tsx         the demo view with both screens
   Channel.tsx       what the restaurant receives
-  RouteMap.tsx      the map
+  PlacesMap.tsx, RouteMap.tsx   the maps
   server/           the connection to the backend
 prototype/
   data.js, rules.js, trial.js, app.js    sample data, rules, trial, screens

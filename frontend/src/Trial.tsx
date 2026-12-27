@@ -31,7 +31,7 @@ export function Guide({ session, version, running, onSession, onLeave }: GuidePr
   const mine = useLive<{ reservations: Trip[] }>(guest ? "/reservations" : null, session.token, version);
   const board = useLive<Board>(guest ? null : `/businesses/${session.businessId}/dashboard`, session.token, version);
   const trip = mine.data?.reservations.at(-1);
-  const row = board.data?.bookings.find((b) => b.guestName === "Demo Guest");
+  const row = board.data?.bookings.find((b) => b.guestName === "Deniz A.");
   const text = !running ? ["This trial has ended.", "Somebody started a new evening or changed the clock."]
     : guest ? trip && guestStep(trip) : row && staffStep(row);
   const done = !running || ["COMPLETED", "CANCELLED"].includes((guest ? trip : row)?.status ?? "");
@@ -48,7 +48,7 @@ export function Guide({ session, version, running, onSession, onLeave }: GuidePr
           <TryButton role={guest ? "guest" : "staff"} start={start} onSession={onSession}>Try again</TryButton>
         </div>
       )}
-      <button className="quiet" onClick={() => onLeave(done)}>{done ? "Create an account" : "Leave the trial"}</button>
+      <button className="link" onClick={() => onLeave(done)}>{done ? "Create an account" : "Leave the trial"}</button>
     </section>
   );
 }
@@ -67,8 +67,9 @@ function guestStep(trip: Trip): [string, string] {
   if (trip.requestedTime) return ["You asked for another time.", "The restaurant has to agree."];
   if (trip.status === "OVERDUE") {
     return trip.sharedEta ? ["The restaurant knows.", "They see your arrival time and nothing else. Wait for their answer."]
-      : ["The restaurant does not know.", "They still see a normal booking. You can change this under “Share my arrival time”."];
+      : ["The restaurant does not know.", "They still see a normal booking. You can still change this below the map."];
   }
+  if (trip.canDepart && trip.reminded) return ["It is time to leave.", "Press “I’m on my way”, or wait a moment."];
   if (trip.departed) return ["You are on your way.", "Time runs fast here: one minute takes two seconds."];
   return ["You booked a table for four at 20:00.", "It is almost time to leave. Watch what happens."];
 }

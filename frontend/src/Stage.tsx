@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, type DemoState, type Session, SIGNED_OUT, useAction, useLive } from "./api";
 import { Channel } from "./Channel";
-import { Guest } from "./Guest";
-import { Restaurant } from "./Restaurant";
+import { Guest, GuestNav } from "./Guest";
+import { Restaurant, StaffNav } from "./Restaurant";
 
 type Pair = { guest: Session; staff: Session };
 
@@ -45,10 +45,10 @@ export function Stage({ version }: { version: number }) {
         </p>
       )}
       {sessions && (
-        <main key={run}>
-          <section className="phone" aria-label="Guest app"><Guest session={sessions.guest} version={version} onShow={setTripId} /></section>
+        <main className="stage" key={run}>
+          <Phone session={sessions.guest} version={version} onShow={setTripId} />
           <Channel session={sessions.guest} version={version} tripId={tripId} />
-          <Restaurant session={sessions.staff} version={version} />
+          <Dashboard session={sessions.staff} version={version} />
         </main>
       )}
       <footer className="links">
@@ -56,6 +56,28 @@ export function Stage({ version }: { version: number }) {
         <span className="note">Student project. All restaurants and guests are invented.</span>
       </footer>
     </>
+  );
+}
+
+type ScreenProps = { session: Session; version: number };
+
+function Phone({ onShow, ...props }: ScreenProps & { onShow: (tripId: string | null) => void }) {
+  const [page, go] = useState("");
+  return (
+    <section className="phone" aria-label="Guest app">
+      <div className="bar"><GuestNav page={page} go={go} /></div>
+      <Guest {...props} page={page} go={go} onShow={onShow} />
+    </section>
+  );
+}
+
+function Dashboard(props: ScreenProps) {
+  const [page, go] = useState("tonight");
+  return (
+    <section className="board" aria-label="Restaurant dashboard">
+      <div className="bar"><StaffNav page={page} go={go} /></div>
+      <Restaurant {...props} page={page} />
+    </section>
   );
 }
 

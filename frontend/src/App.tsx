@@ -62,7 +62,7 @@ export function App() {
   if (!start.ready) return <Starting error={start.error} />;
   if (demo || !session) return <Stage version={version} />;
   return (
-    <AccountPage key={session.token} session={session} version={version} onSession={open}
+    <AccountPage key={session.token} session={session} version={version} page={hash.slice(2)} onSession={open}
       onLeave={(byServer, next = byServer ? SIGN_IN : "#/") => { setEnded(byServer); setSession(null); location.hash = next; }} />
   );
 }

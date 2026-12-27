@@ -168,7 +168,7 @@ def test_another_restaurant_gets_the_booking_without_its_history(demo):
     assert demo.board(rid) is None and seats(demo)["20:00"] == 12
     demo.tokens["staff2"] = demo.call(None, "POST", "/auth/login", email="staff2@flowsync.test",
                                       password=DEMO_PASSWORD).json()["token"]
-    row = demo.call("staff2", "GET", "/businesses/b-karakoy/dashboard").json()["bookings"][0]
+    row = demo.call("staff2", "GET", "/businesses/b-karakoy/dashboard").json()["bookings"][-1]
     assert row["id"] == rid and "Moda" not in str(row) and row["status"] in ("CONFIRMED", "OVERDUE")
     demo.platform.world.traffic = "CLEAR"
     demo.until(lambda: demo.guest(rid)["status"] == "COMPLETED")

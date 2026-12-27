@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type Session, useAction } from "./api";
+import { api, type Session, useAction, useLive } from "./api";
 import { NEW_ACCOUNT, SIGN_IN, TryButton, type TrialProps } from "./Trial";
 
 /** Everybody signs in here, and the account decides which screen opens. */
@@ -7,9 +7,11 @@ export function SignIn({ isNew, ended, start, onSession }: TrialProps & { isNew:
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [host, setHost] = useState("b-moda");
+  const venues = useLive<{ businessId: string; name: string }[]>(start.ready ? "/demo/restaurants" : null, undefined, 0);
   const action = useAction();
   const enter = (account: "guest" | "staff" | "admin") =>
-    action.run(async () => onSession(await api<Session>("POST", `/demo/session/${account}`)));
+    action.run(async () => onSession(await api<Session>("POST", `/demo/session/${account}${account === "staff" ? `?business=${host}` : ""}`)));
   const submit = () =>
     action.run(async () =>
       onSession(
@@ -71,9 +73,15 @@ export function SignIn({ isNew, ended, start, onSession }: TrialProps & { isNew:
             <summary>Sample accounts</summary>
             <p>They open the full app without the guided trial.</p>
             <div className="calls">
-              <button type="button" className="quiet" disabled={off} onClick={() => enter("guest")}>Guest account</button>
-              <button type="button" className="quiet" disabled={off} onClick={() => enter("staff")}>Restaurant account</button>
-              <button type="button" className="quiet" disabled={off} onClick={() => enter("admin")}>Administrator account</button>
+              <button type="button" disabled={off} onClick={() => enter("guest")}>Open guest</button>
+              <button type="button" disabled={off} onClick={() => enter("admin")}>Open administrator</button>
+              <span className="join">
+                <select aria-label="Restaurant" value={host} onChange={(e) => setHost(e.target.value)}>
+                  {(venues.data ?? [{ businessId: "b-moda", name: "Moda Sofrası" }]).map((v) =>
+                    <option key={v.businessId} value={v.businessId}>{v.name}</option>)}
+                </select>
+                <button type="button" disabled={off} onClick={() => enter("staff")}>Open restaurant</button>
+              </span>
             </div>
           </details>
         </section>

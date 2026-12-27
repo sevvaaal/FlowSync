@@ -42,15 +42,15 @@ export function Welcome({ inPage, ...trial }: TrialProps & { inPage: boolean }) 
           <div className="shot-ask">
             <b>Tell the restaurant?</b>
             <span>They will see “arriving 20:36”.</span>
-            <i className="shot-button on">Share it</i>
-            <i className="shot-button">Don’t share</i>
+            <i className="shot-button on">Tell them</i>
+            <i className="shot-button">Don’t tell</i>
           </div>
         </Shot>
         <Shot title="Your table is held" text="The restaurant sees the delay early and answers with one tap.">
           <b>Tonight’s bookings</b>
-          <div className="shot-head pink"><span>Deniz A., table for 4</span><strong>Arrives 20:36</strong></div>
-          <i className="shot-button on">Hold +30 min</i>
-          <i className="shot-button">Offer new time</i>
+          <div className="shot-head pink"><span>Deniz A., 4 guests</span><strong>Arrives 20:36</strong></div>
+          <i className="shot-button on">Hold 30 min longer</i>
+          <i className="shot-button">Offer this time</i>
           <p className="shot-note"><b>20:30</b> Lara T., on time</p>
         </Shot>
       </ol>

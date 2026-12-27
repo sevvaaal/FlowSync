@@ -2,35 +2,26 @@ import { toMinutes } from "./api";
 
 type Props = { booked: string; heldUntil: string; grace: number; eta: string | null };
 
-/** Booked time, the minutes the table is kept, and where the arrival falls. */
+const clock = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/** Booked time, the time the table is kept, and the arrival on one line. */
 export function ArrivalRuler({ booked, heldUntil, grace, eta }: Props) {
-  const start = toMinutes(booked) - 10;
+  const time = toMinutes(booked);
   const kept = toMinutes(heldUntil) + grace;
-  const end = Math.max(kept + 15, eta ? toMinutes(eta) + 8 : 0);
-  const at = (minutes: number) => `${Math.min(100, Math.max(0, ((minutes - start) / (end - start)) * 100))}%`;
-  const late = eta !== null && toMinutes(eta) > kept;
-  const keptLabel = `${String(Math.floor(kept / 60)).padStart(2, "0")}:${String(kept % 60).padStart(2, "0")}`;
+  const arrival = eta ? toMinutes(eta) : null;
+  const from = Math.min(time, arrival ?? time) - 8;
+  const to = Math.max(kept, arrival ?? kept) + 8;
+  const at = (m: number) => `${((m - from) / (to - from)) * 100}%`;
   return (
-    <div
-      className="ruler"
-      role="img"
-      aria-label={`Table at ${booked}, kept until ${keptLabel}. ${eta ? `Arrival at ${eta}${late ? ", too late" : ", in time"}.` : ""}`}
-    >
-      <div className="ruler-track">
-        <span
-          className="ruler-kept"
-          style={{ left: at(toMinutes(booked)), right: `calc(100% - ${at(kept)})` }}
-        />
-        {eta && (
-          <span className={late ? "ruler-eta late" : "ruler-eta"} style={{ left: at(toMinutes(eta)) }}>
-            <b>{eta}</b>
-          </span>
+    <div className="ruler" role="img"
+      aria-label={`Booked ${booked}, table kept until ${clock(kept)}${eta ? `, arrival ${eta}` : ""}`}>
+      <div className="track">
+        <i className="kept" style={{ left: at(time), right: `calc(100% - ${at(kept)})` }} />
+        {arrival !== null && (
+          <i className={arrival > kept ? "eta late" : "eta"} style={{ left: at(arrival) }}><b>{eta}</b></i>
         )}
       </div>
-      <div className="ruler-labels">
-        <span style={{ left: at(toMinutes(booked)) }}>{booked}</span>
-        <span style={{ left: at(kept) }}>kept to {keptLabel}</span>
-      </div>
+      <p style={{ marginLeft: `min(${at(time)}, 100% - 220px)` }}>Booked {booked}, kept until {clock(kept)}</p>
     </div>
   );
 }

@@ -190,7 +190,9 @@ class MonitoringService:
             offer.state = "EXPIRED"
         for res in s.scalars(select(Reservation).where(Reservation.status.in_(ACTIVE))).all():
             phone = self.phones.get(res.reservation_id)
-            if phone is None:
+            if phone is None:  # a sample guest without the app simply arrives
+                if now >= res.adjusted_eta:
+                    self._complete(s, res, now)
                 continue
             phone.move(now)
             if phone.arrived(now):
@@ -202,10 +204,13 @@ class MonitoringService:
 
     def _remind(self, s, res, phone, now):
         plan = latest_plan(s, res.reservation_id)
-        if not phone.departed and not res.reminded and now >= plan.recommended_departure:
+        if phone.departed:
+            return
+        if res.reminded:
+            phone.depart(now)  # the simulated guest follows the reminder a minute later
+        elif now >= plan.recommended_departure:
             res.reminded = True
             notify_guest(s, res, now, f"Time to leave. The trip takes about {plan.estimated_duration_min} min.")
-            phone.depart(now)  # the simulated guest follows the reminder
 
     def _complete(self, s, res, now):
         delay = open_delay(s, res.reservation_id)

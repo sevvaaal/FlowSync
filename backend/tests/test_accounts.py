@@ -40,7 +40,7 @@ def test_each_restaurant_signs_in_to_its_own_list(demo):
     other = sign_in(demo, "staff2@flowsync.test").json()
     assert other["businessId"] == "b-karakoy"
     demo.tokens["other"] = other["token"]
-    assert demo.call("other", "GET", "/businesses/b-karakoy/dashboard").json()["bookings"] == []
+    assert demo.call("other", "GET", "/businesses/b-karakoy/dashboard").json()["bookings"][0]["guestName"] == "Can B."
     assert demo.call("other", "GET", "/businesses/b-moda/dashboard").status_code == 403
 
 

@@ -1,23 +1,29 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Admin } from "./Admin";
-import { api, type DemoState, type Session, SIGNED_OUT, useAction, useLive } from "./api";
-import { Guest } from "./Guest";
-import { Restaurant } from "./Restaurant";
+import { api, type DemoState, type Session, SIGNED_OUT, useLive } from "./api";
+import { Guest, GuestNav } from "./Guest";
+import { Restaurant, StaffNav } from "./Restaurant";
+import { TestControls } from "./TestControls";
 import { Guide, NEW_ACCOUNT } from "./Trial";
-
-const TITLES = { GUEST: "Guest app", STAFF: "Restaurant dashboard", ADMIN: "Administrator" };
 
 type Props = {
   session: Session;
   version: number;
+  page: string; // the part of the address after #/
   onSession: (session: Session) => void;
   onLeave: (ended: boolean, next?: string) => void;
 };
 
-/** The screen that belongs to the account: guest, restaurant or administrator. */
-export function AccountPage({ session, version, onSession, onLeave }: Props) {
-  const clock = useAction();
-  const { data: demo } = useLive<DemoState>("/demo/state", undefined, version);
+const go = (page: string) => {
+  // The empty address only leads to the first page, so "back" skips it.
+  if (location.hash.length < 3) location.replace(`#/${page}`);
+  else location.hash = `#/${page}`;
+};
+
+/** The pages that belong to the account: guest, restaurant or administrator. */
+export function AccountPage({ session, version, page, onSession, onLeave }: Props) {
+  const { data: demo, reload } = useLive<DemoState>("/demo/state", undefined, version);
+  const [run, setRun] = useState(0); // a new run starts the pages fresh
 
   useEffect(() => {
     const end = () => onLeave(true);
@@ -32,38 +38,27 @@ export function AccountPage({ session, version, onSession, onLeave }: Props) {
   };
 
   return (
-    <>
-      <header className="bar">
-        <h1>FlowSync</h1>
-        <span>{TITLES[session.role]}</span>
-        {demo && <span>{session.trial ? "Time" : "Demo time"} <b>{demo.now}</b></span>}
-        {demo && !session.trial && session.role !== "ADMIN" && (
-          <button disabled={clock.busy}
-            onClick={() => clock.run(() => api("PATCH", "/demo/state", undefined, { speed: demo.speed ? 0 : 60 }))}>
-            {demo.speed ? "Stop time" : "Let time run"}
-          </button>
-        )}
-        <span className="who">{session.fullName}</span>
-        {!session.trial && <button onClick={() => signOut()}>Sign out</button>}
-      </header>
+    <div className={session.trial ? "app" : "app with-controls"}>
       {session.trial && demo && (
         <Guide session={session} version={version} running={demo.trial} onSession={onSession}
           onLeave={(ended) => signOut(ended ? NEW_ACCOUNT : "#/")} />
       )}
-      <main className={session.role === "GUEST" ? "single narrow" : "single"}>
-        {session.role === "GUEST" ? (
-          <section className="phone" aria-label="Guest app"><Guest session={session} version={version} /></section>
-        ) : session.role === "ADMIN" ? (
-          <Admin session={session} version={version} />
-        ) : (
-          <Restaurant session={session} version={version} />
-        )}
+      <header className="bar">
+        <b className="name">FlowSync</b>
+        {session.role === "GUEST" && <GuestNav page={page} go={go} />}
+        {session.role === "STAFF" && <StaffNav page={page} go={go} />}
+        {session.role === "ADMIN" && <span>Administrator</span>}
+        {session.trial && demo && <span>Time <b>{demo.now}</b></span>}
+        <span className="who">{session.fullName}</span>
+        {!session.trial && <button onClick={() => signOut()}>Sign out</button>}
+      </header>
+      <main>
+        {session.role === "GUEST" ? <Guest key={run} session={session} version={version} page={page} go={go} />
+          : session.role === "ADMIN" ? <Admin session={session} version={version} />
+          : <Restaurant key={run} session={session} version={version} page={page} />}
       </main>
-      {!session.trial && (
-        <footer className="links center">
-          <a href="#/demo" target="_blank" rel="noreferrer">Change the time and traffic (opens a new tab)</a>
-        </footer>
-      )}
-    </>
+      {!session.trial && demo && <TestControls demo={demo} reload={reload}
+        onReset={() => { setRun(run + 1); go(session.role === "STAFF" ? "tonight" : "book"); }} />}
+    </div>
   );
 }

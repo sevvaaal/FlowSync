@@ -18,7 +18,7 @@ def test_last_table_is_sold_once(demo, monkeypatch):
     codes = sorted(a.status_code for a in answers)
     assert codes == [201, 201, 409, 409, 409, 409]
     full = next(a for a in answers if a.status_code == 409).json()
-    assert full["code"] == "SLOT_FULL" and {x["time"] for x in full["freeSlots"]} == {"19:30", "19:45", "20:15", "20:30"}
+    assert full["code"] == "SLOT_FULL" and {x["time"] for x in full["freeSlots"]} == {"19:45", "20:15", "20:30"}
 
 
 def test_failed_alert_is_retried_three_times_in_ninety_seconds(demo):
@@ -79,7 +79,8 @@ def test_no_guest_position_reaches_the_database(demo):
     geo = {(t, c[1]) for t in tables for c in db.execute(f"PRAGMA table_info({t})")
            if any(word in c[1] for word in ("lat", "lon", "origin", "gps", "position")) and c[1] != "duration"}
     assert geo == {("businesses", "latitude"), ("businesses", "longitude")}
-    dump = "\n".join(db.iterdump())
+    # The restaurants have a position of their own, and one of them is near the start.
+    dump = "\n".join(line for line in db.iterdump() if not line.startswith('INSERT INTO "businesses"'))
     assert MASLAK.split(",")[0][:5] not in dump and "41.077" not in dump and "29.033" not in dump
 
 

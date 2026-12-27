@@ -31,6 +31,12 @@ def slot_json(slot: AvailabilitySlot) -> dict:
     return {"slotId": slot.slot_id, "time": hhmm(slot.start_time), "remainingCapacity": slot.remaining_capacity}
 
 
+def may_depart(s, res: Reservation, phone, now) -> bool:
+    """From 15 minutes before the best time to leave."""
+    return (res.status in ACTIVE and bool(phone) and not phone.departed and res.scheduled_time.date() == now.date()
+            and now >= latest_plan(s, res.reservation_id).recommended_departure - timedelta(minutes=15))
+
+
 class ReservationService:
     def __init__(self, platform):
         self.p = platform
@@ -297,13 +303,27 @@ class ReservationService:
             ScheduleOptimization.accepted_by_business.is_(True), ScheduleOptimization.accepted_by_user.is_(None))))
 
     def time_options(self, s, res: Reservation, now) -> list[AvailabilitySlot]:
-        """The next two free times that a late guest can make: +15 and +30
-        minutes if they are free and late enough (FR-15)."""
+        """15 and 30 minutes later, if they are free and late enough for the
+        guest to make it (FR-15)."""
         if not open_delay(s, res.reservation_id) or time_requests(s, res) or self.open_proposals(s, res):
             return []
         grace = timedelta(minutes=venue_of(s, res).default_grace_minutes)
         slots = free_slots(s, res.slot.business_id, res.party_size, max(now, res.scheduled_time), limit=99)
-        return [x for x in slots if res.adjusted_eta <= x.start_time + grace][:2]
+        latest = res.scheduled_time + timedelta(minutes=30)
+        return [x for x in slots if x.start_time <= latest and res.adjusted_eta <= x.start_time + grace]
+
+    def depart(self, user: User, reservation_id: str) -> dict:
+        """The guest leaves before the reminder, or right after it."""
+        with self.p.step_lock, self.p.session() as s:
+            now, res = self.p.clock.now, self.owned_by_guest(s, user, reservation_id)
+            phone = self.p.phones.get(reservation_id)
+            if not may_depart(s, res, phone, now):
+                raise ApiError(409, "TOO_EARLY", "It is too early to leave.")
+            phone.depart(now)
+            res.reminded = True
+            notify_guest(s, res, now, "Trip started. We follow your arrival time.")
+            self.p.monitoring.update_eta(s, res, phone.position(), True, now)
+            return {"reservationId": reservation_id, "departed": True}
 
     def request_time(self, user: User, reservation_id: str, slot_id: str) -> dict:
         """A late guest asks for another time. The restaurant learns the time
