@@ -13,6 +13,6 @@ export default defineConfig(({ mode }) => {
     build: { outDir: pages ? "dist-pages" : "dist" },
     worker: { format: "es" },
     resolve: { alias: { "@server": server } },
-    server: { proxy: { "/api": { target: "http://127.0.0.1:8000", ws: true } } },
+    server: { proxy: { "/api": { target: "http://127.0.0.1:8001", ws: true } } },
   };
 });

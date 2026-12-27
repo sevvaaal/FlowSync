@@ -8,6 +8,19 @@ permissions:
   contents: read
 
 jobs:
+  prototype:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test prototype/rules.test.mjs
+      - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: prototype
+
   backend:
     runs-on: ubuntu-latest
     defaults:
@@ -40,13 +53,9 @@ jobs:
       - run: npm test
         timeout-minutes: 3 # a deadlock in the backend would hang for ever
       - run: npm run build:pages
-      - if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: frontend/dist-pages
 
   pages:
-    needs: [backend, frontend]
+    needs: prototype
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
