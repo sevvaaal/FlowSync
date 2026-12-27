@@ -1,12 +1,43 @@
-# FlowSync demo
+# FlowSync
 
 FlowSync connects a restaurant booking to the trip that leads to it. It tells the guest when to leave, follows the
 arrival time on the way, and tells the restaurant about a delay **only if the guest agreed to share it**. The guest's
 location is never shown to the restaurant and never written to the database.
 
-This repository holds a working demo of the core flow.
+This is a student project in progress. All restaurants and guests are invented.
 
-**Try it in your browser: <https://sevvaaal.github.io/FlowSync/>**. The first visit takes about ten seconds to start.
+## What is in this repository
+
+| Part | What it is | How to open it |
+| --- | --- | --- |
+| **Demo** (`backend/`, `frontend/`) | The working system: server, database, real map, three kinds of accounts | <https://sevvaaal.github.io/FlowSync/> or `./start.sh` |
+| **Prototype** (`prototype/`) | The main screens in plain HTML, CSS and JavaScript, with 15 restaurants | Open `prototype/index.html` |
+| **Wireframes** (`wireframes/`) | 10 sketches of the screens | Open `wireframes/index.html` |
+
+## What works now
+
+| | Demo | Prototype |
+| --- | --- | --- |
+| Create an account, sign in and out | Yes | Yes |
+| Book a table, with free times nearby if a time is full | Yes | Yes |
+| Cancel a booking | Yes | Yes |
+| Change the restaurant, day, time or party size | Yes | No |
+| Search restaurants by name, food and district | No | Yes |
+| Restaurants | 2 | 15 |
+| Departure time by car, metro or on foot, and a reminder to leave | Yes | Yes |
+| Delay detection, and a faster route to accept or decline | Yes | Yes |
+| *Share*, *Ask me* or *Private* for each booking, with a log of what was shared | Yes | Yes |
+| Restaurant dashboard: hold the table, offer another time, release it, set seats and waiting time | Yes | Yes |
+| Administrator: accounts and consent records | Yes | No |
+| Retries when an alert fails, and an approximate arrival time when the maps are down | Yes | No |
+| Map | OpenStreetMap | A sketch |
+
+Not built: calendar sync, weekly reports, offline use of the demo, trips with several stops, and businesses other than
+restaurants. Response time with many users, availability and battery use have not been measured.
+
+# The demo
+
+**Try it in your browser: <https://sevvaaal.github.io/FlowSync/>**. The first visit can take up to half a minute to start.
 
 ## Run it on your computer
 
@@ -16,7 +47,27 @@ You need Python 3.11 or newer and Node.js 22 or newer.
 ./start.sh
 ```
 
-Then open <http://localhost:8000> to sign in, or <http://localhost:8000/#/demo> for the demo view with both screens. Every start, and the **Start over** button, begins with fresh sample data.
+Then open <http://localhost:8000> to sign in, or <http://localhost:8000/#/demo> for the demo view with both screens. Every
+start, and the **Start over** button, begins with fresh sample data.
+
+## Sign in
+
+Everybody uses the same form, and the account decides which screen opens. To use the guest app and the restaurant
+dashboard like real users, sign in to them in two tabs:
+
+| Account | Opens |
+| --- | --- |
+| `guest@flowsync.test`, or create an account | Guest app |
+| `staff@flowsync.test` (Moda Sofrası) or `staff2@flowsync.test` (Karaköy Balıkhane) | Restaurant dashboard |
+| `admin@flowsync.test` | Administrator |
+
+The *sample account* links sign in without typing. All of these accounts share the password `DEMO_PASSWORD` in
+`backend/app/seed.py`. New accounts disappear with **Start over**.
+
+**The clock stands still until you start it in the demo view**, in another tab. Until then no trip begins.
+
+The administrator checks consent records (who agreed to what, what was shared, and when), blocks accounts, and adds staff
+accounts. Trip data stays out of this page.
 
 ## The demo view
 
@@ -26,24 +77,6 @@ Then open <http://localhost:8000> to sign in, or <http://localhost:8000/#/demo> 
 
 The blue bar on top controls the demo: clock speed, traffic, and two failures you can switch on. The clock stops by
 itself when the guest or the restaurant has a new question to answer.
-
-### Separate screens with sign-in
-
-The first page is the sign-in page. Everybody uses the same form, and the account decides which screen opens. To use the
-guest app and the restaurant dashboard like real users, sign in to them in two tabs:
-
-| Account | Opens |
-| --- | --- |
-| `guest@flowsync.test`, or create an account | Guest app |
-| `staff@flowsync.test` (Moda Sofrası) or `staff2@flowsync.test` (Karaköy Balıkhane) | Restaurant dashboard |
-| `admin@flowsync.test` | Administrator |
-
-The *sample account* links sign in without typing. All of these accounts share the password `DEMO_PASSWORD` in
-`backend/app/seed.py`. New accounts disappear with **Start over**. The clock stands still until you start it in the demo
-view, in another tab.
-
-The administrator checks consent records (who agreed to what, what was shared, and when), blocks accounts, and adds staff
-accounts. Trip data stays out of this page.
 
 ## Six stories to show
 
@@ -106,21 +139,23 @@ cd frontend && npm test && npm run build:pages
 
 `npm test` checks that the backend works with the package versions of Pyodide.
 
-## The prototype without a server
+# The prototype
 
-`prototype/index.html` is a separate, smaller version made only with HTML, CSS and JavaScript. Download the repository and
-open the file: it needs no server, no internet and no library. Its 15 restaurants are invented (`prototype/data.js`), its map is a sketch, and changes stay in
-the browser's localStorage. Open it in two tabs to see the guest and the restaurant at the same time. The dark bar at the
-bottom moves the clock and changes the traffic. The first sketches of the screens are in `wireframes/index.html`.
+Download the repository and open `prototype/index.html`. It needs no server, no internet and no library.
 
-```bash
-node --test prototype/rules.test.mjs
-```
+- The sample data is in `prototype/data.js`. Changes stay in the browser's localStorage, and **Start over** brings the
+  sample data back.
+- Choose *Guest*, or a restaurant from the list, to sign in without typing. Open the file in two tabs to see both sides at
+  the same time.
+- The dark bar at the bottom is not part of the app. It moves the clock and changes the traffic.
+- The map is a sketch and the travel times are invented.
 
-## Code
+# Code
 
 ```
 backend/app/
+  main.py           the API and the demo controls
+  auth.py           passwords, sign-in and roles
   reservations.py   booking, consent and restaurant decisions
   monitoring.py     follows trips and detects delays
   notifications.py  decides what may be shared, sends it, retries
@@ -129,14 +164,29 @@ backend/app/
   models.py         the 12 tables
   admin.py          accounts and consent records
   browser.py        runs the backend inside a web page
-frontend/src/       Home.tsx (sign-in), Stage.tsx (demo view), AccountPage.tsx (one screen), Guest.tsx, Restaurant.tsx, Admin.tsx,
-                    Channel.tsx, RouteMap.tsx, server/ (the connection to the backend)
+frontend/src/
+  Home.tsx          sign-in
+  Guest.tsx, Restaurant.tsx, Admin.tsx   the three screens
+  Stage.tsx         the demo view with both screens
+  Channel.tsx       what the restaurant receives
+  RouteMap.tsx      the map
+  server/           the connection to the backend
+prototype/
+  data.js, rules.js, app.js              sample data, rules, screens
 ```
 
 Run the tests:
 
 ```bash
 cd backend && .venv/bin/pip install -r requirements-dev.txt && .venv/bin/pytest
+```
+
+```bash
+cd frontend && npm test
+```
+
+```bash
+node --test prototype/rules.test.mjs
 ```
 
 While you work on the screens, run `npm run dev` in `frontend/` next to a running `./start.sh`.
