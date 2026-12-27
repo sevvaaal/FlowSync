@@ -40,6 +40,8 @@ class Trial {
       const asks = app.staffQuestion(b);
       if (asks === "TIME") { app.answerRequest(b, true); return true; }
       if (asks === "DELAY" && app.db.now >= b.late.staffUntil - STAFF_ANSWER + STAFF_THINKS) { app.hold(b, 30); return true; }
+      // They were not told, so after the waiting time they need the table for somebody else.
+      if (app.canRelease(b) && app.sharedEta(b) === null) { app.release(b); return true; }
     }
     if (b.departed && this.departedAt === undefined) this.departedAt = app.db.now;
     if (b.departed && app.db.traffic !== "JAM" && app.db.now >= this.departedAt + TRAFFIC_AFTER) app.setTraffic("JAM");
@@ -60,16 +62,16 @@ class Trial {
     }
     if (b.status === "COMPLETED") {
       return ["You have arrived.", b.heldUntil ? "You were late, and your table was still there."
-        : b.time !== 1200 ? "Your table was ready at the new time."
-        : "The restaurant did not know about the delay, because you did not tell them."];
+        : "Your table was ready at the new time."];
     }
+    if (b.released) return ["Your table is gone.", "The restaurant did not know that you were on the way, so it gave the table to somebody else. Try again and tell them."];
     if (b.status === "CANCELLED") return ["You cancelled the booking.", "The restaurant can give the table to somebody else."];
     if (app.guestQuestion(b) === "SHARE") return ["The traffic got worse, and you will be late.", "Answer the question below. The clock waits for you."];
     if (b.status === "DELAY_HOLD") return ["The restaurant holds your table.", "No phone call needed. Now you drive the rest of the way."];
     if (b.status === "RESCHEDULED") return ["Your table has a new time.", "Now you drive the rest of the way."];
     if (b.status === "OVERDUE") {
       return app.sharedEta(b) !== null ? ["The restaurant knows.", "They see your arrival time and nothing else. Wait for their answer."]
-        : ["The restaurant does not know.", "They still see a normal booking."];
+        : ["The restaurant does not know.", `They still see a normal booking, and keep the table only until ${clock(app.limit(b))}.`];
     }
     if (b.departed) return ["You are on your way.", "Time runs fast here: one minute takes two seconds."];
     if (b.reminded) return ["It is time to leave.", "Press “I’m on my way” below."];

@@ -85,7 +85,7 @@ function welcomeScreen() {
     <section class="sees"><h2>What the restaurant sees</h2>
       <dl>
         <div><dt>If you share</dt><dd>Your arrival time, and how late you are.</dd></div>
-        <div><dt>If you don’t</dt><dd>Your booking, and nothing about the delay.</dd></div>
+        <div><dt>If you don’t</dt><dd>Your booking, and nothing about the delay. They keep the table only for the usual waiting time.</dd></div>
         <div><dt>Never</dt><dd>Where you are, or which way you take.</dd></div>
       </dl></section>
     <section class="last-call"><h2>See it for yourself</h2>
@@ -154,7 +154,6 @@ function results() {
   const found = app.search(find.text, find.district, draft.origin);
   if (!found.length) return `<p role="status">No restaurant matches. ${button("Show all restaurants", "find-all", "", "link")}</p>`;
   const from = STARTS[draft.origin];
-  const time = (r) => Math.round(r[draft.origin][0] * TRAFFIC[app.db.traffic][1]);
   return `
   <figure class="map">
     <svg viewBox="0 0 360 215" aria-hidden="true">${WATER}
@@ -168,7 +167,7 @@ function results() {
     <p role="status" class="hint">${found.length} ${found.length === 1 ? "restaurant" : "restaurants"}, nearest first</p>
     <ul class="list">${found.map((r, i) => `
       <li><button type="button" class="row place" data-act="choose" data-arg="${r.id}">
-        <b>${esc(r.name)}</b><span>${r.food}, ${r.area} (${r.district})</span><span>${time(r)} min by car</span><i class="number">${i + 1}</i>
+        <b>${esc(r.name)}</b><span>${r.food}, ${r.area} (${r.district})</span><span>${app.travel(draft.origin, r.id, "DRIVE")} min by car now</span><i class="number">${i + 1}</i>
       </button></li>`).join("")}</ul>
   </div>`;
 }
@@ -201,6 +200,7 @@ function timeScreen() {
             <span>${clock(s.time)}<small>${s.left < 1 ? "full" : `${s.left} left`}</small></span>
           </label>`).join("") || `<p class="hint">No times are left today. Choose another day.</p>`}
       </div>
+      <p class="hint">The table is yours for ${MEAL} minutes.</p>
     </fieldset>
     ${errorBox()}
     <button class="primary" ${draft.time === null ? "disabled" : ""}>Continue</button>
@@ -209,9 +209,11 @@ function timeScreen() {
 
 function tripScreen() {
   const r = app.restaurant(draft.restaurantId);
-  const minutes = app.minutes(draft.origin, r.id, draft.mode);
-  const factor = draft.mode === "DRIVE" && draft.day === 0 ? TRAFFIC[app.db.traffic][1] : 1;
-  const leave = draft.time - WALK_IN - Math.round(minutes * factor);
+  const leave = draft.time - WALK_IN - app.travel(draft.origin, r.id, draft.mode, draft.day);
+  const arrival = app.earliest(draft);
+  const plan = arrival <= draft.time ? `Leave at <b>${clock(leave)}</b> to arrive on time`
+    : arrival <= draft.time + r.grace ? `Leave <b>now</b>. You arrive at ${clock(arrival)}, and the table is kept until ${clock(draft.time + r.grace)}`
+    : `Too late for ${clock(draft.time)}. If you leave now, you arrive at <b>${clock(arrival)}</b>`;
   return `
   ${button("Back", "go", "#book/time", "link back")}
   <h1 tabindex="-1">How do you get there?</h1>
@@ -222,8 +224,8 @@ function tripScreen() {
     </label>
     <fieldset><legend>Getting there by</legend><div class="options three">
       ${radios("mode", draft.mode, Object.entries(MODES).map(([value, label]) => {
-        const time = app.minutes(draft.origin, r.id, value);
-        return { value, label, hint: time > 90 ? "too far" : mins(time), off: time > 90 };
+        const off = app.minutes(draft.origin, r.id, value) > 90;
+        return { value, label, hint: off ? "too far" : mins(app.travel(draft.origin, r.id, value, draft.day)), off };
       }))}
     </div></fieldset>
     <fieldset><legend>If you run late, tell the restaurant?</legend><div class="options">
@@ -231,8 +233,8 @@ function tripScreen() {
     </div></fieldset>
     <p class="hint">Your location is never shared.</p>
     ${errorBox()}
-    <div class="finish">
-      <p>Leave at <b>${clock(Math.max(leave, draft.day ? 0 : app.db.now))}</b> to arrive on time</p>
+    <div class="finish ${arrival > draft.time + r.grace ? "impossible" : ""}">
+      <p>${plan}</p>
       <button class="primary">Book table</button>
     </div>
   </form>`;
@@ -304,12 +306,12 @@ function map(b) {
 
 function headline(b) {
   if (b.status === "COMPLETED") return "You have arrived";
-  if (b.status === "CANCELLED") return "Booking cancelled";
+  if (b.status === "CANCELLED") return b.released ? "Your table was given away" : "Booking cancelled";
   if (b.status === "OVERDUE") return `${app.delay(b)} min late`;
   if (b.status === "DELAY_HOLD") return `Table held until ${clock(b.heldUntil)}`;
   if (b.departed) return b.status === "RESCHEDULED" ? `New time: ${clock(b.time)}` : "On your way, on time";
   if (b.day > 0) return "Table booked";
-  return b.reminded ? "Time to leave" : `Leave at ${clock(app.leaveAt(b))}`;
+  return b.reminded || app.leaveAt(b) <= app.db.now ? "Time to leave" : `Leave at ${clock(app.leaveAt(b))}`;
 }
 
 function question(b) {
@@ -328,10 +330,21 @@ function question(b) {
   }
   if (kind === "SHARE") {
     return panel("Tell the restaurant?", `
-      <p>They will see <b>“arriving ${clock(b.eta)}, ${app.delay(b)} min late”</b>. They never see your location. No answer by ${clock(b.late.until)} means no.</p>`,
+      <p>They will see <b>“arriving ${clock(b.eta)}, ${app.delay(b)} min late”</b>. They never see your location.</p>
+      <p>If you don’t tell them, the table is kept only until ${clock(app.limit(b))}. No answer by ${clock(b.late.until)} means no.</p>`,
       button("Tell them", "share", "yes", "primary"), button("Don’t tell", "share", "no"));
   }
   return "";
+}
+
+/** What happens to the table when the guest is late and nothing is agreed. */
+function tableAtRisk(b) {
+  if (!b.late || b.day > 0 || question(b)) return "";
+  const limit = clock(app.limit(b));
+  if (app.db.now > app.limit(b)) return `<p class="risk">The table was kept until ${limit}. The restaurant can now give it to somebody else.</p>`;
+  return app.sharedEta(b) === null
+    ? `<p class="risk">The restaurant does not know that you are late. It keeps the table only until ${limit}.</p>`
+    : `<p class="risk">The restaurant knows, and has not decided yet. Until then, the table is kept until ${limit}.</p>`;
 }
 
 function bookingScreen(id) {
@@ -347,6 +360,7 @@ function bookingScreen(id) {
     ${open && b.day === 0 ? ruler(b, b.eta) : ""}
   </header>
   ${question(b)}
+  ${open ? tableAtRisk(b) : ""}
   ${open && soon ? button("I’m on my way", "depart", "", "primary wide") : ""}
   ${open && b.day === 0 && !b.departed && !soon ? `<p>We remind you when it is time to leave.</p>` : ""}
   ${open && b.day > 0 ? `<p>We plan your trip on the day itself and tell you when to leave.</p>` : ""}
@@ -423,15 +437,20 @@ function staffCard(b) {
       <div class="actions">${button(`Move to ${clock(b.request.time)}`, "request", `${b.id} yes`, "primary")}${button(`Keep ${clock(b.time)}`, "request", `${b.id} no`)}</div></article>`;
   }
   const free = app.helpfulTimes(b);
+  const holds = app.holds(b);
+  const longest = b.time + app.restaurant(b.restaurantId).grace + 30;
+  const noHold = b.eta > longest ? `Holding is not enough: 30 minutes longer is ${clock(longest)}, and the guest arrives at ${clock(b.eta)}.`
+    : "You cannot hold the table longer, because other guests have booked these seats.";
   return `<article class="alert" aria-live="polite"><h2>${who}: ${app.delay(b)} min late</h2>
     ${ruler(b, b.eta)}
     <p>${b.late.handled ? `No answer by ${clock(b.late.staffUntil)}, so the table is kept until ${clock(app.limit(b))}. You can still act.`
       : `Answer by ${clock(b.late.staffUntil)}. After that, the table is kept until ${clock(app.limit(b))}.`}</p>
     <div class="actions">
-      ${button("Hold 15 min longer", "hold", `${b.id} 15`, "primary")}${button("Hold 30 min longer", "hold", `${b.id} 30`, "primary")}
+      ${holds.map((m) => button(`Hold ${m} min longer`, "hold", `${b.id} ${m}`, "primary")).join("")}
       ${free.length ? `<span class="join"><select id="offer-${b.id}" aria-label="New time to offer">${free.map((t) => `<option value="${t}">${clock(t)}</option>`).join("")}</select>${button("Offer this time", "offer", b.id)}</span>` : ""}
       ${app.canRelease(b) ? button("Release table", "release", b.id) : ""}
     </div>
+    ${holds.length ? "" : `<p>${noHold}${free.length ? " You can offer another time." : ""}</p>`}
     ${app.canRelease(b) ? "" : `<p class="hint">You can release the table after ${clock(app.limit(b))}.</p>`}</article>`;
 }
 
@@ -440,9 +459,9 @@ function rulesScreen() {
   return `
   <h1 tabindex="-1">Table rules</h1>
   <form data-form="rules" class="card">
-    <label>Seats for each time <input id="seats" name="seats" type="number" min="1" max="200" required value="${r.seats}"></label>
+    <label>Seats in the restaurant <input id="seats" name="seats" type="number" min="1" max="200" required value="${r.seats}"></label>
     <label>Waiting time in minutes <input id="grace" name="grace" type="number" min="0" max="60" required value="${r.grace}"></label>
-    <p class="hint">A guest counts as late after the waiting time. It also applies when nobody answers a delay within 5 minutes.</p>
+    <p class="hint">A booking keeps its seats for ${MEAL} minutes. A guest counts as late after the waiting time. It also applies when nobody answers a delay within 5 minutes.</p>
     ${errorBox()}
     <button class="primary">Save rules</button>
     <p role="status">${saved}</p>
@@ -564,7 +583,7 @@ const ACTIONS = {
   "find-all": () => { find = { text: "", district: "" }; },
   "sign-out": () => { userId = null; write(sessionStorage, ME, null); go("#"); },
   "choose": (id) => { draft = { ...newDraft(), restaurantId: id, origin: draft.origin, sharing: me().sharing }; go("#book/time"); },
-  "pick-time": (time) => { draft.time = Number(time); go("#book/time"); },
+  "pick-time": (time) => { draft.time = Number(time); go(location.hash); },
   "depart": () => app.depart(current()),
   "route": (yes) => app.answerRoute(current(), yes === "yes"),
   "share": (yes) => app.answerSharing(current(), yes === "yes"),
@@ -591,7 +610,7 @@ const ACTIONS = {
 const FORMS = {
   "sign-in": (f) => enter(app.signIn(f.get("email"), f.get("password"))),
   "register": (f) => enter(app.register(f.get("name"), f.get("email"), f.get("password"))),
-  "time": () => { app.checkSeats(draft.restaurantId, draft.day, draft.time, draft.party); go("#book/trip"); },
+  "time": () => { app.checkClash(me(), draft.day, draft.time); app.checkSeats(draft.restaurantId, draft.day, draft.time, draft.party); go("#book/trip"); },
   "trip": () => { const b = app.book(me(), draft); draft = newDraft(); go(`#booking/${b.id}`); },
   "rules": (f) => { app.setRules(app.restaurant(me().restaurantId), Number(f.get("seats")), Number(f.get("grace"))); saved = "Saved."; },
 };

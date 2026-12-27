@@ -23,7 +23,7 @@ All three open the same app. It is plain HTML, CSS and JavaScript, and it needs 
 - Follow a guided evening from the first page, without an account
 - Create an account, or open a sample account: a guest or one of the 15 restaurants
 - Search restaurants by name, food and district, and see them on a map
-- Book a table, with free times nearby if a time is full, and cancel it
+- Book a table, with free times nearby if a time is full or if you cannot get there in time, and cancel it
 - See when to leave by car, metro or on foot, and get a reminder
 - Get a warning when you run late, and accept or decline a faster route
 - Choose *Share*, *Ask me* or *Private* for each booking, and see everything that was shared
@@ -33,6 +33,15 @@ All three open the same app. It is plain HTML, CSS and JavaScript, and it needs 
 
 The dark bar at the bottom is not part of the app. It moves the clock and changes the traffic, so that you can see a
 delay without waiting for one. **Start over** brings the sample data back.
+
+## Rules
+
+- A booking keeps its seats for 90 minutes. Holding a table 15 or 30 minutes longer moves the end of the meal too
+- One guest cannot have two tables on the same day less than 90 minutes apart
+- You cannot book a time that you would miss by more than the waiting time, even if you left now
+- The restaurant can hold a table only if that is long enough for the guest and nobody else has booked the seats
+- If nothing is agreed, the table is kept until the waiting time ends. After that, the restaurant can give it to somebody
+  else. In the trial, this is what happens if you do not tell them
 
 ## What is simulated
 
@@ -45,7 +54,7 @@ people on two computers do not see the same bookings. Do not use a real password
 | --- | --- |
 | `prototype/` | The app: sample data (`data.js`), rules (`rules.js`), trial (`trial.js`), screens (`app.js`) |
 | `wireframes/` | 11 sketches of the screens. Open `wireframes/index.html` |
-| `backend/`, `frontend/` | Server code for the next step: an API, a database with 12 tables and real roads from OpenStreetMap. It is not part of the app above |
+| `backend/`, `frontend/` | Server code for the next step: an API, a database with 12 tables and real roads from OpenStreetMap. It is not part of the app above, and does not have all of its rules yet |
 
 Test the app:
 

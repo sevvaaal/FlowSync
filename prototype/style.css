@@ -130,6 +130,9 @@ main.guest.wide { max-width: 1040px; }
 .summary { font-weight: 600; }
 .finish { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; background: var(--sage); border-radius: 16px; }
 .finish b { font-size: 1.375rem; }
+.finish p { flex: 1 1 200px; }
+.finish.impossible { background: var(--pink); }
+.risk { font-weight: 600; }
 
 /* Trip */
 .state { display: grid; gap: 6px; padding: 20px; border-radius: 16px; background: var(--sage); }

@@ -27,10 +27,10 @@ function late(change) {
 test("UC-01: a booking gets a departure time", () => {
   const { app, b } = start();
   assert.equal(clock(app.leaveAt(b)), "19:19");
-  assert.equal(app.seatsLeft("r-moda", 0, 1200), 8);
+  assert.equal(app.seatsLeft("r-moda", 0, 1200), 0);
 });
 test("UC-01 3a: a full time offers free times within 30 minutes", () => {
-  assert.throws(() => start({ time: 1170 }), (e) => /only 1 seat left/.test(e.message) && e.times.join() === "1140,1155,1185,1200");
+  assert.throws(() => start({ party: 5 }), (e) => /only 4 seats left/.test(e.message) && e.times.join() === "1230");
   assert.throws(() => start({ party: 13 }), (e) => e.times.length === 0);
 });
 test("a trip without traffic arrives on time", () => {
@@ -121,7 +121,7 @@ test("UC-08 3c: without an answer in 5 minutes the default rule applies, and sta
   for (let i = 0; i < 5; i++) app.tick();
   assert.equal(b.late.handled, "RULE");
   assert.equal(app.staffQuestion(b), "DELAY");
-  app.hold(b, 15);
+  app.hold(b, 30);
   assert.equal(app.staffQuestion(b), null);
 });
 test("UC-07: a longer waiting time ends a short delay", () => {
@@ -172,6 +172,101 @@ test("data saved with two restaurants gets the others, and keeps its bookings", 
   assert.equal(again.db.bookings.length, app.db.bookings.length);
   assert.equal(again.booking(b.id).guestName, "Deniz A.");
 });
+test("a table is taken for a meal of 90 minutes, also after the guest has arrived", () => {
+  const app = new FlowSync(FlowSync.fresh());
+  const left = (t) => app.seatsLeft("r-emirgan", 1, t);
+  const b = app.book(app.user("u-guest"), { ...plan, restaurantId: "r-emirgan", day: 1, party: 12 });
+  assert.deepEqual([1140, 1200, 1275, 1290].map(left), [0, 0, 0, 12]);
+  b.status = "COMPLETED";
+  assert.equal(left(1215), 0);
+  b.status = "CANCELLED";
+  assert.equal(left(1215), 12);
+});
+test("two groups one after the other do not count twice", () => {
+  const app = new FlowSync(FlowSync.fresh());
+  const add = (id, time) => app.db.bookings.push({ id, restaurantId: "r-moda", guestName: "X", day: 1, time, party: 8, status: "CONFIRMED", sharing: "PRIVATE" });
+  add("x-1", 1140);
+  add("x-2", 1230);
+  assert.equal(app.seatsLeft("r-moda", 1, 1185), 4);
+});
+test("one guest cannot have two tables during the same meal", () => {
+  const { app, b } = start();
+  const guest = app.user("u-guest");
+  for (const time of [1200, 1140, 1275]) assert.throws(() => app.book(guest, { ...plan, restaurantId: "r-bebek", time, party: 1 }), /already have a table at Moda/);
+  app.book(guest, { ...plan, restaurantId: "r-bebek", time: 1290, party: 1 });
+  app.book(guest, { ...plan, restaurantId: "r-bebek", day: 1, party: 1 });
+  app.cancel(b);
+  app.book(guest, { ...plan, party: 1 });
+});
+test("an offer that overlaps another table of the guest stays open", () => {
+  const { app, b } = late({ sharing: "AUTO_SHARE" });
+  app.book(app.user("u-guest"), { ...plan, restaurantId: "r-bebek", time: 1290, party: 1 });
+  assert.equal(app.laterTimes(b).length, 0);
+  app.propose(b, 1230);
+  assert.throws(() => app.answerProposal(b, true), /already have a table at Mavi/);
+  assert.equal(app.guestQuestion(b), "PROPOSAL");
+  assert.equal(b.time, 1200);
+});
+test("a trip that is late from the start is refused, with times that work", () => {
+  const app = new FlowSync(FlowSync.fresh());
+  app.setTraffic("HEAVY");
+  const guest = app.user("u-guest");
+  assert.throws(() => app.book(guest, { ...plan, time: 1140, party: 2 }), (e) => /arrive at 19:44/.test(e.message) && e.times[0] === 1185);
+  const b = app.book(guest, { ...plan, time: 1185, party: 2 });
+  assert.equal(b.status, "CONFIRMED");
+  app.cancel(b);
+  assert.equal(app.book(guest, { ...plan, time: 1140, party: 2, day: 1 }).status, "CONFIRMED");
+});
+test("every booking that is accepted starts on time or within the waiting time", () => {
+  for (const traffic of ["NORMAL", "HEAVY", "JAM"]) for (const r of RESTAURANTS) for (const time of [1140, 1155, 1170, 1185, 1200]) {
+    const app = new FlowSync(FlowSync.fresh());
+    app.setTraffic(traffic);
+    try { assert.equal(app.book(app.user("u-guest"), { ...plan, restaurantId: r.id, time, party: 1 }).late ?? null, null, `${r.name} ${traffic} ${time}`); }
+    catch (e) { if (!/cannot be there|is full/.test(e.message)) throw e; }
+  }
+});
+test("the same travel time before and after booking", () => {
+  const app = new FlowSync(FlowSync.fresh());
+  app.setTraffic("HEAVY");
+  assert.equal(app.travel("maslak", "r-moda", "DRIVE"), 54);
+  assert.equal(app.travel("maslak", "r-moda", "DRIVE", 1), 36);
+  assert.equal(app.travel("maslak", "r-moda", "METRO"), 52);
+  const b = app.book(app.user("u-guest"), plan);
+  assert.equal(b.time - 5 - app.leaveAt(b), 54);
+});
+test("UC-08: staff can only hold a table until after the guest arrives", () => {
+  const { app, b } = late({ sharing: "AUTO_SHARE" });
+  assert.deepEqual([...app.holds(b)], [30]);
+  assert.throws(() => app.hold(b, 15), /not possible/);
+  app.hold(b, 30);
+  assert.equal(b.late, null);
+  assert.ok(b.eta <= app.limit(b));
+  assert.equal(app.freeAgain(b), 1200 + 90 + 30);
+});
+test("UC-08: a table is not held when the next guests need the seats", () => {
+  const { app, b } = late({ sharing: "AUTO_SHARE" });
+  app.db.bookings.push({ id: "x-1", restaurantId: "r-moda", guestName: "X", day: 0, time: 1290, party: 6, eta: 1290, status: "CONFIRMED", sample: true, sharing: "PRIVATE" });
+  assert.deepEqual([...app.holds(b)], []);
+});
+test("a longer delay after a hold asks the staff again", () => {
+  const { app, b } = late({ sharing: "AUTO_SHARE" });
+  app.hold(b, 30);
+  b.left += 10;
+  app.tick();
+  assert.equal(b.status, "OVERDUE");
+  assert.equal(app.staffQuestion(b), "DELAY");
+  assert.deepEqual([...app.holds(b)], []);
+});
+test("data saved with the first sample bookings gets the new ones, and keeps the guest's own", () => {
+  const { app, b } = start({ day: 1 });
+  const old = JSON.parse(JSON.stringify(app.db));
+  delete old.version;
+  old.bookings.find((x) => x.id === "b-2").party = 6;
+  const again = new FlowSync(old);
+  assert.equal(again.booking("b-2").party, 4);
+  assert.equal(again.booking(b.id).party, 4);
+  assert.equal(again.db.bookings.length, app.db.bookings.length);
+});
 test("accounts", () => {
   const { app } = start();
   assert.throws(() => app.signIn("guest@flowsync.test", "wrong"), /Wrong/);
@@ -199,8 +294,9 @@ for (const yes of [true, false]) {
     assert.equal(t.app.sharedEta(t.b), null);
     t.app.answerSharing(t.b, yes);
     play(t);
-    assert.equal(t.b.status, "COMPLETED");
+    assert.equal(t.b.status, yes ? "COMPLETED" : "CANCELLED");
     assert.equal(Boolean(t.b.heldUntil), yes);
+    assert.match(t.text[0], yes ? /arrived/ : /table is gone/);
   });
 }
 for (const answer of ["hold", "propose"]) {

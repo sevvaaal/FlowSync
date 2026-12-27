@@ -50,6 +50,7 @@ const RESTAURANTS = [
 ];
 
 const SAMPLE = {
+  version: 2, // raise it when the sample bookings change
   now: 18 * 60 + 45,
   traffic: "NORMAL",
   users: [
@@ -64,14 +65,14 @@ const SAMPLE = {
   restaurants: RESTAURANTS.map((r) => ({ id: r.id, name: r.name, seats: 12, grace: 10 })),
   bookings: [
     { id: "b-1", restaurantId: "r-moda", guestName: "Ada K.", day: 0, time: 1140, party: 2, eta: 1138, sharing: "AUTO_SHARE" },
-    { id: "b-2", restaurantId: "r-moda", guestName: "Mert S.", day: 0, time: 1170, party: 6, eta: 1169, sharing: "PRIVATE" },
-    { id: "b-3", restaurantId: "r-moda", guestName: "Selin T.", day: 0, time: 1170, party: 5, eta: 1168, sharing: "AUTO_SHARE" },
+    { id: "b-2", restaurantId: "r-moda", guestName: "Mert S.", day: 0, time: 1140, party: 4, eta: 1139, sharing: "PRIVATE" },
+    { id: "b-3", restaurantId: "r-moda", guestName: "Selin T.", day: 0, time: 1155, party: 2, eta: 1153, sharing: "AUTO_SHARE" },
     { id: "b-4", restaurantId: "r-moda", guestName: "Lara T.", day: 0, time: 1230, party: 3, eta: 1230, sharing: "AUTO_SHARE" },
     { id: "b-5", restaurantId: "r-karakoy", guestName: "Can B.", day: 0, time: 1200, party: 10, eta: 1197, sharing: "AUTO_SHARE" },
     // Two bookings this evening for each of the other restaurants.
     ...RESTAURANTS.slice(2).flatMap((r, i) => [
       { id: `b-${10 + 2 * i}`, guestName: ["Ece D.", "Bora Y.", "Naz P.", "Emre G."][i % 4], time: SLOTS[i % 5], party: 2 + (i % 5), sharing: "AUTO_SHARE" },
-      { id: `b-${11 + 2 * i}`, guestName: ["Kaan U.", "İpek Ç.", "Ozan R."][i % 3], time: SLOTS[4 + (i % 6)], party: 4 + (i % 8), sharing: i % 2 ? "PRIVATE" : "AUTO_SHARE" },
+      { id: `b-${11 + 2 * i}`, guestName: ["Kaan U.", "İpek Ç.", "Ozan R."][i % 3], time: SLOTS[4 + (i % 6)], party: 4 + (i % 4), sharing: i % 2 ? "PRIVATE" : "AUTO_SHARE" },
     ].map((b) => ({ ...b, restaurantId: r.id, day: 0, eta: b.time - (i % 4) }))),
   ],
 };

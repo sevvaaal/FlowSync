@@ -1,7 +1,8 @@
 // The rules of FlowSync, without any screen. Same numbers as in Topics 1 to 3:
 // 5 min to park and walk in, 3 min to answer a question, 5 min for the staff,
 // a new alert only after a change of 5 min, a faster route only if it saves 5 min.
-const WALK_IN = 5, GUEST_ANSWER = 3, STAFF_ANSWER = 5, STEP = 5;
+// A booking keeps its seats for 90 min.
+const WALK_IN = 5, GUEST_ANSWER = 3, STAFF_ANSWER = 5, STEP = 5, MEAL = 90;
 const OPEN = ["CONFIRMED", "OVERDUE", "DELAY_HOLD", "RESCHEDULED"];
 
 const clock = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -16,9 +17,17 @@ class RuleError extends Error {
 class FlowSync {
   constructor(db) {
     this.db = db;
+    this.newSamples();
     this.addMissing();
   }
 
+  /** The first sample bookings did not fit a meal of 90 minutes. Replace them, and keep what people booked. */
+  newSamples() {
+    if (this.db.version === SAMPLE.version) return;
+    const known = new Set(this.db.restaurants.map((r) => r.id));
+    this.db.bookings = [...FlowSync.fresh().bookings.filter((b) => known.has(b.restaurantId)), ...this.db.bookings.filter((b) => !b.sample)];
+    this.db.version = SAMPLE.version;
+  }
   /** Data saved by an older version of this page may not have all sample restaurants yet. */
   addMissing() {
     const known = new Set(this.db.restaurants.map((r) => r.id));
@@ -53,11 +62,15 @@ class FlowSync {
   /** Until when the table is kept. */
   limit(b) { return b.heldUntil ?? b.time + this.restaurant(b.restaurantId).grace; }
   delay(b) { return b.eta - b.time; }
-  seatsLeft(restaurantId, day, time, without) {
-    const taken = this.db.bookings
-      .filter((b) => b.restaurantId === restaurantId && b.day === day && b.time === time && this.isOpen(b) && b.id !== without)
-      .reduce((sum, b) => sum + b.party, 0);
-    return this.restaurant(restaurantId).seats - taken;
+  /** When the seats of a booking are free again. A hold moves the end of the meal too (UC-08). */
+  freeAgain(b) { return b.time + MEAL + (b.heldFor ?? 0); }
+  /** Seats that are free during a whole meal. Guests who have arrived still sit at their table. */
+  seatsLeft(restaurantId, day, time, without, end = time + MEAL) {
+    const there = this.db.bookings.filter((b) => b.restaurantId === restaurantId && b.day === day && b.id !== without
+      && b.status !== "CANCELLED" && b.time < end && this.freeAgain(b) > time);
+    const taken = (t) => there.filter((b) => b.time <= t && this.freeAgain(b) > t).reduce((sum, b) => sum + b.party, 0);
+    // The number of guests only grows when somebody arrives, so these are the only moments to check.
+    return this.restaurant(restaurantId).seats - Math.max(...[time, ...there.map((b) => Math.max(time, b.time))].map(taken));
   }
   slots(restaurantId, day) {
     return SLOTS.filter((t) => day > 0 || t > this.db.now).map((time) => ({ time, left: this.seatsLeft(restaurantId, day, time) }));
@@ -72,7 +85,18 @@ class FlowSync {
     return SLOTS.filter((t) => t > b.time && t + grace >= b.eta && this.seatsLeft(b.restaurantId, b.day, t, b.id) >= b.party);
   }
   /** The guest can ask for 15 or 30 minutes later (UC-06). */
-  laterTimes(b) { return this.helpfulTimes(b).filter((t) => t - b.time <= 30); }
+  laterTimes(b) { return this.helpfulTimes(b).filter((t) => t - b.time <= 30 && !this.clash(b.guestId, b.day, t, b.id)); }
+  /** Another table of the same guest during the same meal. */
+  clash(guestId, day, time, without) {
+    return this.db.bookings.find((b) => b.guestId === guestId && b.day === day && b.id !== without
+      && b.status !== "CANCELLED" && Math.abs(b.time - time) < MEAL);
+  }
+  /** How many minutes longer the staff can hold a table: long enough for this guest, and the seats are not booked after it. */
+  holds(b) {
+    const { grace } = this.restaurant(b.restaurantId);
+    return [15, 30].filter((m) => b.time + grace + m >= b.eta
+      && this.seatsLeft(b.restaurantId, b.day, b.time, b.id, b.time + MEAL + m) >= b.party);
+  }
   /** What the restaurant may see. This is the only place that decides it. */
   sharedEta(b) {
     if (b.status === "COMPLETED" || b.status === "CANCELLED") return null;
@@ -126,6 +150,23 @@ class FlowSync {
     return RESTAURANTS.find((r) => r.id === restaurantId)[origin][Object.keys(MODES).indexOf(mode)];
   }
   factor(b) { return b.mode === "DRIVE" && !b.otherRoad && b.day === 0 ? TRAFFIC[this.db.traffic][1] : 1; }
+  /** Minutes with the traffic of now. Every screen shows this number. */
+  travel(origin, restaurantId, mode, day = 0) { return Math.ceil(this.minutes(origin, restaurantId, mode) * this.factor({ mode, day })); }
+  /** When a guest who books now sits down, at the earliest. Trips on another day can always start early enough. */
+  earliest({ origin, restaurantId, mode, day }) { return day > 0 ? 0 : this.db.now + this.travel(origin, restaurantId, mode) + WALK_IN; }
+  /** A booking that is late from the start helps nobody. */
+  checkTrip(guest, plan) {
+    const arrival = this.earliest(plan);
+    if (arrival <= plan.time + this.restaurant(plan.restaurantId).grace) return;
+    const times = this.slots(plan.restaurantId, plan.day)
+      .filter((s) => s.time >= arrival && s.left >= plan.party && !this.clash(guest.id, plan.day, s.time)).map((s) => s.time).slice(0, 4);
+    throw new RuleError(`You cannot be there at ${clock(plan.time)}. If you leave now, you arrive at ${clock(arrival)}. ${
+      times.length ? "You can make these times:" : "Please try another day."}`, times);
+  }
+  checkClash(guest, day, time, without) {
+    const other = this.clash(guest.id, day, time, without);
+    if (other) throw new RuleError(`You already have a table at ${this.restaurant(other.restaurantId).name} at ${clock(other.time)}. Cancel it first, or choose a time at least ${MEAL} minutes before or after it.`);
+  }
   checkSeats(restaurantId, day, time, party) {
     const left = this.seatsLeft(restaurantId, day, time);
     if (left >= party) return;
@@ -135,7 +176,9 @@ class FlowSync {
   }
   leaveAt(b) { return b.time - WALK_IN - Math.round(b.left * this.factor(b)); }
   book(guest, { restaurantId, day, time, party, origin, mode, sharing }) {
+    this.checkClash(guest, day, time);
     this.checkSeats(restaurantId, day, time, party);
+    this.checkTrip(guest, { restaurantId, day, time, party, origin, mode });
     const b = {
       id: `b-${this.db.next++}`, guestId: guest.id, guestName: guest.name, restaurantId, day, time, party, origin, mode, sharing,
       status: "CONFIRMED", left: this.minutes(origin, restaurantId, mode), walkIn: WALK_IN, departed: false, log: [], inbox: [],
@@ -299,6 +342,7 @@ class FlowSync {
   }
   answerProposal(b, yes) {
     const { time } = b.proposal;
+    if (yes) this.checkClash({ id: b.guestId }, b.day, time, b.id);
     b.proposal = null;
     if (!yes) {
       if (b.late) b.late.staffUntil = this.db.now + STAFF_ANSWER;
@@ -309,17 +353,20 @@ class FlowSync {
   }
   move(b, time) {
     if (this.seatsLeft(b.restaurantId, b.day, time, b.id) < b.party) throw new RuleError(`${clock(time)} is full now.`);
-    Object.assign(b, { time, status: "RESCHEDULED", heldUntil: null, late: null });
+    Object.assign(b, { time, status: "RESCHEDULED", heldUntil: null, heldFor: 0, late: null });
     this.follow(b);
   }
 
   // ---- UC-07, UC-08: the restaurant answers ----
   hold(b, minutes) {
+    if (!this.holds(b).includes(minutes)) throw new RuleError(`${minutes} more minutes are not possible for this table now.`);
+    b.heldFor = minutes;
     b.heldUntil = b.time + this.restaurant(b.restaurantId).grace + minutes;
     b.status = "DELAY_HOLD";
     b.request = null;
     b.late.handled = "HOLD";
     this.tell(b, `Your table is held ${minutes} min longer, until ${clock(b.heldUntil)}.`);
+    this.follow(b);
   }
   propose(b, time) {
     b.proposal = { time };
@@ -329,6 +376,7 @@ class FlowSync {
   release(b) {
     if (!this.canRelease(b)) throw new RuleError(`You can release this table after ${clock(this.limit(b))}.`);
     b.status = "CANCELLED";
+    b.released = true;
     b.late = b.offer = b.request = b.proposal = null;
     this.tell(b, "The restaurant released your table because the waiting time is over.");
   }
