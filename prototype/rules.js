@@ -3,6 +3,7 @@
 // a new alert only after a change of 5 min, a faster route only if it saves 5 min.
 // A booking keeps its seats for 90 min.
 const WALK_IN = 5, GUEST_ANSWER = 3, STAFF_ANSWER = 5, STEP = 5, MEAL = 90;
+const PER_MINUTE = { DRIVE: 4, METRO: 2.5, WALK: 1 }; // distance on the sketch map, between restaurants that are close
 const OPEN = ["CONFIRMED", "OVERDUE", "DELAY_HOLD", "RESCHEDULED"];
 
 const clock = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
@@ -179,11 +180,15 @@ class FlowSync {
     this.checkClash(guest, day, time);
     this.checkSeats(restaurantId, day, time, party);
     this.checkTrip(guest, { restaurantId, day, time, party, origin, mode });
+    return this.add(guest, { restaurantId, day, time, party, origin, mode, sharing });
+  }
+  add(guest, { restaurantId, day, time, party, origin, mode, sharing }, trip = {}) {
     const b = {
       id: `b-${this.db.next++}`, guestId: guest.id, guestName: guest.name, restaurantId, day, time, party, origin, mode, sharing,
       status: "CONFIRMED", left: this.minutes(origin, restaurantId, mode), walkIn: WALK_IN, departed: false, log: [], inbox: [],
     };
     b.total = b.left;
+    Object.assign(b, trip);
     b.plannedLeave = this.leaveAt(b);
     this.db.bookings.push(b);
     this.log(b, `You booked with “${SHARING[sharing].label}”`);
@@ -217,9 +222,11 @@ class FlowSync {
       else b.walkIn--;
       if (b.walkIn <= 0) {
         b.eta = this.db.now;
+        b.tooLate = b.eta > this.limit(b);
         b.status = "COMPLETED";
         b.late = b.offer = b.request = b.proposal = null;
-        this.tell(b, "You have arrived. Enjoy your meal!");
+        this.tell(b, b.tooLate ? `You have arrived, but the table was kept only until ${clock(this.limit(b))}. Ask the staff if it is still free.`
+          : "You have arrived. Enjoy your meal!");
         return;
       }
     } else if (this.db.now >= this.leaveAt(b) && !b.reminded) {
@@ -239,8 +246,18 @@ class FlowSync {
     }
     if (b.late?.shared && !b.late.handled && now >= b.late.staffUntil) {
       b.late.handled = "RULE";
-      this.tell(b, `The restaurant has not answered yet. Your table is kept until ${clock(this.limit(b))}.`);
+      this.noAnswer(b);
     }
+    if (b.request && now >= b.request.until) this.noAnswer(b);
+    if (b.late && now > this.limit(b) && !b.overTold) {
+      b.overTold = true;
+      this.tell(b, "The waiting time is over, so the restaurant can give your table to somebody else.");
+    }
+  }
+  noAnswer(b) {
+    if (b.stuck) return; // say it once
+    b.stuck = "NO_ANSWER";
+    this.tell(b, `The restaurant has not answered. It keeps your table until ${clock(this.limit(b))}, and you arrive at ${clock(b.eta)}. Call them, or choose another table.`);
   }
   follow(b) {
     const start = b.departed || b.day > 0 ? this.db.now : Math.max(this.db.now, this.leaveAt(b));
@@ -266,7 +283,7 @@ class FlowSync {
   backOnTime(b) {
     if (!b.late) return;
     if (b.late.shared) this.log(b, `Restaurant sees that you arrive at ${clock(b.eta)}, in time`);
-    b.late = null;
+    b.late = b.stuck = null;
     if (b.status === "OVERDUE") {
       b.status = "CONFIRMED";
       this.tell(b, `Good news: you arrive at ${clock(b.eta)}, in time for your table.`);
@@ -330,13 +347,16 @@ class FlowSync {
   }
   canAskLater(b) { return Boolean(b.late) && !b.request && !b.proposal && !this.guestQuestion(b) && this.laterTimes(b).length > 0; }
   askLater(b, time) {
-    b.request = { time };
+    b.request = { time, until: this.db.now + STAFF_ANSWER };
     this.log(b, `Restaurant sees: you ask for ${clock(time)}`);
   }
   answerRequest(b, yes) {
     const { time } = b.request;
     b.request = null;
-    if (!yes) return this.tell(b, `The restaurant cannot offer ${clock(time)}. Your booking stays at ${clock(b.time)}.`);
+    if (!yes) {
+      b.stuck = "REFUSED";
+      return this.tell(b, `The restaurant cannot offer ${clock(time)}. Your booking stays at ${clock(b.time)}.`);
+    }
     this.move(b, time);
     this.tell(b, `The restaurant agreed. Your table is now at ${clock(time)}.`);
   }
@@ -345,7 +365,7 @@ class FlowSync {
     if (yes) this.checkClash({ id: b.guestId }, b.day, time, b.id);
     b.proposal = null;
     if (!yes) {
-      if (b.late) b.late.staffUntil = this.db.now + STAFF_ANSWER;
+      if (b.late) Object.assign(b.late, { handled: null, staffUntil: this.db.now + STAFF_ANSWER });
       return this.log(b, `You kept ${clock(b.time)}`);
     }
     this.move(b, time);
@@ -353,8 +373,51 @@ class FlowSync {
   }
   move(b, time) {
     if (this.seatsLeft(b.restaurantId, b.day, time, b.id) < b.party) throw new RuleError(`${clock(time)} is full now.`);
-    Object.assign(b, { time, status: "RESCHEDULED", heldUntil: null, heldFor: 0, late: null });
+    Object.assign(b, { time, status: "RESCHEDULED", heldUntil: null, heldFor: 0, late: null, stuck: null, overTold: false });
     this.follow(b);
+  }
+
+  // ---- When nobody agrees to keep the table ----
+  /** The guest is late and has no table for sure. Driving there may be for nothing, so offer something else. */
+  needsPlan(b) {
+    if (!this.isOpen(b) || !b.late || b.day > 0 || this.guestQuestion(b)) return false;
+    return Boolean(b.stuck) || (b.late.answer === "NO" && !b.request) || this.db.now > this.limit(b);
+  }
+  /** Up to three restaurants close to the first one, with a table at a time that the guest can reach. */
+  nearby(b) {
+    const first = RESTAURANTS.find((r) => r.id === b.restaurantId);
+    return RESTAURANTS
+      .filter((r) => r.id !== first.id && r.side === first.side && this.minutes(b.origin, r.id, b.mode) <= 90)
+      .map((r) => {
+        const extra = Math.ceil(Math.hypot(r.x - first.x, r.y - first.y) / PER_MINUTE[b.mode]);
+        const arrival = b.departed ? this.db.now + Math.ceil((b.left + extra) * this.factor(b)) + WALK_IN : this.earliest({ ...b, restaurantId: r.id });
+        const slot = this.slots(r.id, b.day).find((s) => s.time >= arrival && s.left >= b.party && !this.clash(b.guestId, b.day, s.time, b.id));
+        return { id: r.id, extra, arrival, time: slot?.time };
+      })
+      .filter((o) => o.time !== undefined && o.extra <= 30)
+      .sort((a, c) => a.time - c.time || a.arrival - c.arrival)
+      .slice(0, 3);
+  }
+  /** Cancels the booking and takes a table at a restaurant from nearby(). The trip goes on from where the guest is. */
+  switchTo(b, restaurantId, time) {
+    const other = this.nearby(b).find((o) => o.id === restaurantId && o.time === time);
+    if (!other) throw new RuleError("This table is not free any more. Please choose another one.");
+    const { name } = this.restaurant(restaurantId);
+    b.status = "CANCELLED";
+    b.late = b.offer = b.request = b.proposal = b.stuck = null;
+    this.tell(b, `You cancelled this booking and took a table at ${name}.`);
+    const trip = b.departed ? { departed: true, reminded: true, left: b.left + other.extra, total: b.total + other.extra, otherRoad: b.otherRoad } : {};
+    const next = this.add(this.user(b.guestId), { ...b, restaurantId, time }, trip);
+    this.tell(next, `You have a table at ${name} at ${clock(time)}. You arrive at ${clock(next.eta)}.`);
+    return next;
+  }
+  /** What the restaurant said on the phone. A yes is the same hold that the staff can give in the app. */
+  called(b, kept) {
+    this.log(b, `You told the restaurant on the phone that you arrive at ${clock(b.eta)}`);
+    if (kept) return this.hold(b, this.holds(b)[0]);
+    b.stuck = "REFUSED";
+    b.phoned = true;
+    this.tell(b, "The restaurant said on the phone that it cannot keep your table.");
   }
 
   // ---- UC-07, UC-08: the restaurant answers ----
@@ -363,13 +426,15 @@ class FlowSync {
     b.heldFor = minutes;
     b.heldUntil = b.time + this.restaurant(b.restaurantId).grace + minutes;
     b.status = "DELAY_HOLD";
-    b.request = null;
+    b.request = b.stuck = null;
+    b.overTold = false;
     b.late.handled = "HOLD";
     this.tell(b, `Your table is held ${minutes} min longer, until ${clock(b.heldUntil)}.`);
     this.follow(b);
   }
   propose(b, time) {
     b.proposal = { time };
+    b.stuck = null;
     this.tell(b, `The restaurant offers you a table at ${clock(time)}.`);
   }
   canRelease(b) { return b.day === 0 && this.isOpen(b) && this.db.now > this.limit(b); }

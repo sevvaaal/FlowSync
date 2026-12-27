@@ -49,6 +49,9 @@ const RESTAURANTS = [
     maslak: [35, 58, 260], besiktas: [30, 50, 210], atasehir: [6, 12, 15] },
 ];
 
+// No phone number in Turkey starts with 0 after the area code, so these cannot belong to anybody.
+RESTAURANTS.forEach((r, i) => { r.phone = `${r.side === "ASIA" ? "0216" : "0212"} 000 00 ${String(i + 1).padStart(2, "0")}`; });
+
 const SAMPLE = {
   version: 2, // raise it when the sample bookings change
   now: 18 * 60 + 45,

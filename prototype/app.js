@@ -13,6 +13,8 @@ let problem = null; // the last error, shown on the current screen
 let trial = null; // the guided trial, while it is open
 let pressed = false; // a button is held down: do not redraw it
 let cancelling = false;
+let calling = false; // the guest is on the phone with the restaurant
+let staffPick = null; // the restaurant on the sign-in page
 let find = { text: "", district: "" }; // the search on the first guest page
 let showControls = window.innerWidth > 700;
 
@@ -52,7 +54,7 @@ function welcomeScreen() {
   const shot = (title, text, picture) => `<li><h2>${title}</h2><p>${text}</p><div class="shot" aria-hidden="true">${picture}</div></li>`;
   return `
   <div class="welcome">
-    <header><b class="name">FlowSync</b><a href="#sign-in">Sign in</a></header>
+    <header><b class="name">FlowSync</b><nav aria-label="Sign in"><a href="#sign-in/restaurant">For restaurants</a><a href="#sign-in">Sign in</a></nav></header>
     <section class="hero">
       <h1 tabindex="-1"><span>Running late for dinner?</span> <span>Keep your table.</span></h1>
       <p>Book a restaurant, and FlowSync tells you when to leave. If traffic makes you late, the restaurant can hold your table.</p>
@@ -96,12 +98,48 @@ function welcomeScreen() {
   </div>`;
 }
 
+/** Diners and restaurants have their own sign-in page. */
+const sides = (staff) => `<nav class="sides" aria-label="Who are you?">
+  <a href="#sign-in" ${staff ? "" : 'aria-current="page"'}>I’m a diner</a><a href="#sign-in/restaurant" ${staff ? 'aria-current="page"' : ""}>I’m a restaurant</a></nav>`;
+const staffOf = (restaurantId) => app.db.users.find((u) => u.restaurantId === restaurantId);
+
+function staffSignInScreen() {
+  // Start with the restaurant that was booked last: that is the one a visitor wants to see.
+  const booked = app.db.bookings.filter((b) => !b.sample).at(-1);
+  const picked = staffPick ?? booked?.restaurantId ?? "r-moda";
+  const user = staffOf(picked);
+  return `
+  <div class="welcome">
+    <header><a class="name" href="#">FlowSync</a><a href="#">How it works</a></header>
+    <main class="entry">
+      <form class="card" data-form="sign-in">
+        ${sides(true)}
+        <h1 tabindex="-1">Restaurant sign-in</h1>
+        <label>Restaurant <select id="staff-pick" name="staff-pick">${RESTAURANTS.map((r) =>
+          `<option value="${r.id}" ${r.id === picked ? "selected" : ""}>${esc(r.name)}, ${r.area}</option>`).join("")}</select></label>
+        <label>E-mail <input id="email" name="email" type="email" required maxlength="100" autocomplete="off" value="${esc(user.email)}"></label>
+        <label>Password <input id="password" name="password" type="password" required autocomplete="off" value="${esc(user.password)}"></label>
+        <p class="hint">All restaurants are samples, so the e-mail and the password (“${esc(user.password)}”) are filled in for you.</p>
+        ${errorBox()}
+        <button class="primary">Sign in</button>
+      </form>
+      <section class="no-account">
+        <h2>See both sides at once</h2>
+        <p>Book a table as a diner in one tab, and open the same restaurant here in a second tab. Each side sees at once what the other one does.</p>
+        <div class="calls"><a class="button light" href="#sign-in" target="_blank" rel="noopener">Open the diner’s side in a new tab</a></div>
+        <p>Or follow a guided evening: ${button("Try it as a restaurant", "try", "STAFF", "link")}</p>
+      </section>
+    </main>
+  </div>`;
+}
+
 function signInScreen(isNew) {
   return `
   <div class="welcome">
     <header><a class="name" href="#">FlowSync</a><a href="#">How it works</a></header>
     <main class="entry">
       <form class="card" data-form="${isNew ? "register" : "sign-in"}">
+        ${isNew ? "" : sides(false)}
         <h1 tabindex="-1">${isNew ? "Create your account" : "Sign in"}</h1>
         ${isNew ? `<label>Name <input id="name" name="name" required maxlength="60" autocomplete="name"></label>` : ""}
         <label>E-mail <input id="email" name="email" type="email" required maxlength="100" autocomplete="username"></label>
@@ -114,12 +152,9 @@ function signInScreen(isNew) {
       <section class="no-account">
         <h2>No account? Try it first.</h2>
         <div class="calls">${button("As a diner", "try", "GUEST")}${button("As a restaurant", "try", "STAFF")}</div>
-        <details><summary>Sample accounts</summary>
-          <p>They open the full app without the guided trial.</p>
-          <p>${button("Open guest", "sample", "u-guest")}</p>
-          <p class="join"><select id="sample-staff" aria-label="Restaurant">${app.db.users.filter((u) => u.role === "STAFF").map((u) =>
-            `<option value="${u.id}">${esc(app.restaurant(u.restaurantId).name)}</option>`).join("")}</select>${button("Open restaurant", "sample-staff")}</p>
-        </details>
+        <h2>Or use a sample account</h2>
+        <p>It opens the full app without the guided trial.</p>
+        <div class="calls">${button("Open the sample diner", "sample", "u-guest")}<a class="button light" href="#sign-in/restaurant">Choose a restaurant</a></div>
       </section>
     </main>
   </div>`;
@@ -305,7 +340,7 @@ function map(b) {
 }
 
 function headline(b) {
-  if (b.status === "COMPLETED") return "You have arrived";
+  if (b.status === "COMPLETED") return b.tooLate ? "You have arrived, but too late" : "You have arrived";
   if (b.status === "CANCELLED") return b.released ? "Your table was given away" : "Booking cancelled";
   if (b.status === "OVERDUE") return `${app.delay(b)} min late`;
   if (b.status === "DELAY_HOLD") return `Table held until ${clock(b.heldUntil)}`;
@@ -347,6 +382,32 @@ function tableAtRisk(b) {
     : `<p class="risk">The restaurant knows, and has not decided yet. Until then, the table is kept until ${limit}.</p>`;
 }
 
+/** Nobody has agreed to keep the table: call the restaurant, or take a table that the guest can reach. */
+function otherPlan(b) {
+  const r = place(b.restaurantId), name = esc(app.restaurant(r.id).name);
+  const limit = clock(app.limit(b)), over = app.db.now > app.limit(b);
+  const title = b.stuck === "REFUSED" ? "The restaurant cannot keep your table" : over ? "Your table may be gone"
+    : b.stuck ? "The restaurant has not answered" : "The restaurant does not know that you are late";
+  const hold = app.holds(b)[0];
+  const near = app.nearby(b);
+  const phone = calling ? `
+    <div class="phone"><p><b>${r.phone}</b></p>
+      <p class="hint">This prototype makes no real call. Choose what the restaurant says:</p>
+      <div class="actions">${hold ? button(`“We hold it until ${clock(b.time + app.restaurant(r.id).grace + hold)}”`, "called", "yes") : ""}${button("“Sorry, we need the table”", "called", "no")}</div></div>`
+    : button(`Call ${name}`, "call", "", "primary");
+  return `
+  <section class="card plan"><h2>${title}</h2>
+    <p>The table ${over ? "was" : "is"} kept only until ${limit}, and you arrive at ${clock(b.eta)}. ${b.departed ? "Do not go there for nothing." : "Do not leave before you have a table."}${
+      b.stuck || over ? "" : " You can still tell them: choose “Share” below."}</p>
+    ${b.phoned ? "" : phone}
+    <h3>Tables you can reach in time</h3>
+    ${near.length ? `<ul class="list">${near.map((o) => `
+      <li><button type="button" class="row" data-act="switch" data-arg="${o.id} ${o.time}"><b>${clock(o.time)}, ${esc(app.restaurant(o.id).name)}</b>
+        <span>${place(o.id).food}, ${place(o.id).area}. You arrive at ${clock(o.arrival)}.</span></button></li>`).join("")}</ul>
+      <p class="hint">If you choose one, your booking at ${name} is cancelled.</p>` : `<p class="hint">No restaurant close to ${name} has a table that you can reach in time.</p>`}
+  </section>`;
+}
+
 function bookingScreen(id) {
   const b = app.booking(id);
   if (!b || b.guestId !== userId) return `<h1 tabindex="-1">We cannot find this booking</h1>${button("My bookings", "go", "#bookings", "primary")}`;
@@ -360,7 +421,7 @@ function bookingScreen(id) {
     ${open && b.day === 0 ? ruler(b, b.eta) : ""}
   </header>
   ${question(b)}
-  ${open ? tableAtRisk(b) : ""}
+  ${!trial && app.needsPlan(b) ? otherPlan(b) : open ? tableAtRisk(b) : ""}
   ${open && soon ? button("I’m on my way", "depart", "", "primary wide") : ""}
   ${open && b.day === 0 && !b.departed && !soon ? `<p>We remind you when it is time to leave.</p>` : ""}
   ${open && b.day > 0 ? `<p>We plan your trip on the day itself and tell you when to leave.</p>` : ""}
@@ -478,6 +539,7 @@ const NAV = {
 function screen() {
   const user = me();
   if (!user) {
+    if (location.hash === "#sign-in/restaurant") return staffSignInScreen();
     const isNew = location.hash === "#new-account";
     return isNew || location.hash === "#sign-in" ? signInScreen(isNew) : welcomeScreen();
   }
@@ -513,7 +575,9 @@ function controls() {
     ${button("+1 min", "advance", 1)}${button("+5 min", "advance", 5)}${button("Next event", "next-event")}
     <span class="join" role="group" aria-label="Traffic"><span>Traffic</span>${Object.entries(TRAFFIC).map(([key, [label]]) =>
       button(label, "traffic", key, "", `aria-pressed="${key === app.db.traffic}"`)).join("")}</span>
-    ${button("Start over", "reset")}` : ""}</aside>`;
+    ${button("Start over", "reset")}
+    ${me().role === "GUEST" ? `<a href="#sign-in/restaurant" target="_blank" rel="noopener">Open the restaurant’s side</a>`
+      : `<a href="#sign-in" target="_blank" rel="noopener">Open the diner’s side</a>`}` : ""}</aside>`;
 }
 
 let shownPage = null;
@@ -543,7 +607,7 @@ function render() {
 
 const go = (hash) => {
   problem = null;
-  cancelling = false;
+  cancelling = calling = false;
   saved = "";
   if (location.hash === hash) render();
   else location.hash = hash; // the hashchange event draws the screen
@@ -579,7 +643,6 @@ const ACTIONS = {
     go(hash);
   },
   "sample": (id) => enter(app.user(id)),
-  "sample-staff": () => enter(app.user(document.getElementById("sample-staff").value)),
   "find-all": () => { find = { text: "", district: "" }; },
   "sign-out": () => { userId = null; write(sessionStorage, ME, null); go("#"); },
   "choose": (id) => { draft = { ...newDraft(), restaurantId: id, origin: draft.origin, sharing: me().sharing }; go("#book/time"); },
@@ -589,6 +652,9 @@ const ACTIONS = {
   "share": (yes) => app.answerSharing(current(), yes === "yes"),
   "proposal": (yes) => app.answerProposal(current(), yes === "yes"),
   "later": (time) => app.askLater(current(), Number(time)),
+  "call": () => { calling = true; },
+  "called": (yes) => { app.called(current(), yes === "yes"); calling = false; },
+  "switch": (arg) => { const [id, time] = arg.split(" "); go(`#booking/${app.switchTo(current(), id, Number(time)).id}`); },
   "ask-cancel": () => { cancelling = !cancelling; },
   "cancel": () => { app.cancel(current()); cancelling = false; },
   "stop": (id) => app.setSharing(app.booking(id), "PRIVATE"),
@@ -649,6 +715,13 @@ document.addEventListener("submit", (e) => {
 });
 document.addEventListener("change", (e) => {
   const { name, value } = e.target;
+  if (name === "staff-pick") { // fill in the sample account, without drawing the page again
+    const user = staffOf(value);
+    staffPick = value;
+    document.getElementById("email").value = user.email;
+    document.getElementById("password").value = user.password;
+    return;
+  }
   const set = {
     "day": () => { draft.day = Number(value); if (!app.slots(draft.restaurantId, draft.day).some((s) => s.time === draft.time)) draft.time = null; },
     "find-district": () => { find.district = value; },
@@ -668,7 +741,7 @@ document.addEventListener("input", (e) => {
   find.text = e.target.value;
   document.getElementById("results").innerHTML = results(); // only the results, so the cursor stays in the field
 });
-window.addEventListener("hashchange", () => { problem = null; cancelling = false; saved = ""; render(); });
+window.addEventListener("hashchange", () => { problem = null; cancelling = calling = false; saved = ""; render(); });
 window.addEventListener("storage", (e) => { // the other tab changed something
   if (e.key !== KEY || trial) return;
   app = new FlowSync(read(localStorage, KEY) ?? FlowSync.fresh());

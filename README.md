@@ -21,15 +21,18 @@ All three open the same app. It is plain HTML, CSS and JavaScript, and it needs 
 ## What you can do
 
 - Follow a guided evening from the first page, without an account
-- Create an account, or open a sample account: a guest or one of the 15 restaurants
+- Create an account, or open the sample diner
+- Sign in as one of the 15 restaurants. Its e-mail and password are filled in
 - Search restaurants by name, food and district, and see them on a map
 - Book a table, with free times nearby if a time is full or if you cannot get there in time, and cancel it
 - See when to leave by car, metro or on foot, and get a reminder
 - Get a warning when you run late, and accept or decline a faster route
+- If the restaurant does not answer or says no, call it or take a table close by that you can reach in time
 - Choose *Share*, *Ask me* or *Private* for each booking, and see everything that was shared
 - As a restaurant: hold a table, offer another time, release a table, set seats and waiting time
 
-*Sample accounts* are on the sign-in page. Open the app in two tabs to see the guest and the restaurant at the same time.
+Open the app in two tabs to see the guest and the restaurant at the same time. **Open the restaurant’s side** in the dark bar
+does that, and starts with the restaurant that was booked last.
 
 The dark bar at the bottom is not part of the app. It moves the clock and changes the traffic, so that you can see a
 delay without waiting for one. **Start over** brings the sample data back.
@@ -42,10 +45,11 @@ delay without waiting for one. **Start over** brings the sample data back.
 - The restaurant can hold a table only if that is long enough for the guest and nobody else has booked the seats
 - If nothing is agreed, the table is kept until the waiting time ends. After that, the restaurant can give it to somebody
   else. In the trial, this is what happens if you do not tell them
+- The restaurant has 5 minutes to answer a delay or a request for a later time. Then the guest gets other choices
 
 ## What is simulated
 
-The map is a sketch, and the travel times, the traffic and the clock are invented. Data stays in your own browser, so two
+The map is a sketch, and the travel times, the traffic, the phone numbers and the clock are invented. No real call is made. Data stays in your own browser, so two
 people on two computers do not see the same bookings. Do not use a real password.
 
 ## Code

@@ -267,6 +267,84 @@ test("data saved with the first sample bookings gets the new ones, and keeps the
   assert.equal(again.booking(b.id).party, 4);
   assert.equal(again.db.bookings.length, app.db.bookings.length);
 });
+/** Told the restaurant, and nobody has answered for 5 minutes. */
+function unanswered(change) {
+  const s = late({ sharing: "AUTO_SHARE", ...change });
+  for (let i = 0; i < 5; i++) s.app.tick();
+  return s;
+}
+test("no answer from the restaurant: the guest is told once, and gets another plan", () => {
+  const { app, b } = late({ sharing: "AUTO_SHARE" });
+  assert.equal(app.needsPlan(b), false, "the restaurant still has time to answer");
+  for (let i = 0; i < 5; i++) app.tick();
+  assert.equal(app.needsPlan(b), true);
+  b.left += 8; // a new alert starts 5 more minutes, but the other plan stays
+  for (let i = 0; i < 7; i++) { app.tick(); assert.equal(app.needsPlan(b), true); }
+  assert.equal(b.inbox.filter((i) => /has not answered/.test(i.text)).length, 1);
+});
+test("an answer of the restaurant ends the search for another plan", () => {
+  let { app, b } = unanswered();
+  app.hold(b, 30);
+  assert.equal(app.needsPlan(b), false);
+  ({ app, b } = unanswered());
+  app.propose(b, 1230);
+  assert.equal(app.needsPlan(b), false);
+  app.answerProposal(b, true);
+  assert.equal(app.needsPlan(b), false);
+});
+test("a request for a later table also needs an answer within 5 minutes", () => {
+  const { app, b } = late({ sharing: "PRIVATE" });
+  app.askLater(b, 1230);
+  assert.equal(app.needsPlan(b), false);
+  for (let i = 0; i < 5; i++) app.tick();
+  assert.equal(app.needsPlan(b), true);
+  app.answerRequest(b, false);
+  assert.equal(b.stuck, "REFUSED");
+});
+test("every table nearby can be reached in time, and taking it moves the trip", () => {
+  for (const r of RESTAURANTS) for (const origin of ["maslak", "besiktas", "atasehir"]) for (const mode of ["DRIVE", "METRO"]) {
+    const { time } = new FlowSync(FlowSync.fresh()).slots(r.id, 0).find((s) => s.time >= 1200 && s.left >= 2);
+    const { app, b } = start({ restaurantId: r.id, origin, mode, party: 2, time, sharing: "AUTO_SHARE" });
+    until(app, () => app.needsPlan(b));
+    for (const go of [false, true]) {
+      if (go) app.depart(b);
+      for (const o of app.nearby(b)) {
+        assert.ok(o.id !== r.id && o.time >= o.arrival, `${r.name} ${origin} ${mode}`);
+        const again = new FlowSync(JSON.parse(JSON.stringify(app.db)));
+        const next = again.switchTo(again.booking(b.id), o.id, o.time);
+        assert.equal(again.booking(b.id).status, "CANCELLED");
+        assert.equal(next.departed, go);
+        assert.ok(next.eta <= o.time && !next.late, `${r.name} ${origin} ${mode} ${o.id}`);
+        if (go) assert.equal(next.eta, o.arrival);
+      }
+    }
+  }
+});
+test("a table that is not offered cannot be taken", () => {
+  const { app, b } = unanswered();
+  assert.throws(() => app.switchTo(b, "r-yesilkoy", 1200), /not free any more/);
+  assert.equal(b.status, "OVERDUE");
+});
+test("a call to the restaurant ends in a hold or in another plan", () => {
+  let { app, b } = unanswered();
+  app.called(b, true);
+  assert.equal(b.status, "DELAY_HOLD");
+  assert.ok(b.eta <= app.limit(b));
+  ({ app, b } = unanswered());
+  app.called(b, false);
+  assert.equal(b.stuck, "REFUSED");
+  assert.equal(app.needsPlan(b), true);
+});
+test("a guest who arrives after the waiting time is not told to enjoy the meal", () => {
+  const { app, b } = unanswered();
+  until(app, () => b.status === "COMPLETED");
+  assert.equal(b.tooLate, true);
+  assert.match(b.inbox[0].text, /kept only until 20:10/);
+  assert.equal(b.inbox.filter((i) => /waiting time is over/.test(i.text)).length, 1);
+});
+test("phone numbers cannot belong to anybody", () => {
+  for (const r of RESTAURANTS) assert.match(r.phone, /^021[26] 000 00 \d\d$/);
+});
 test("accounts", () => {
   const { app } = start();
   assert.throws(() => app.signIn("guest@flowsync.test", "wrong"), /Wrong/);

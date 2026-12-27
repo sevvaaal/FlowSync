@@ -77,8 +77,13 @@ html:has(.welcome) { background: var(--blue); }
 .entry { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: 32px 72px; align-items: center; }
 .welcome > .entry { max-width: 960px; padding-block: 6vh 48px; }
 .no-account { display: grid; gap: 14px; }
-.no-account summary { padding-block: 8px; cursor: pointer; font-weight: 600; }
-.no-account details p { margin-bottom: 10px; }
+.button.light { background: #fff; color: var(--ink); }
+.button.light:hover { background: #efece4; }
+.welcome > header nav { display: flex; gap: 20px; }
+.sides { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: 1.5px solid var(--ink); border-radius: 12px; }
+.sides a { padding: 10px 6px; border-radius: 8px; text-align: center; font-weight: 600; text-decoration: none; }
+.sides a:hover { text-decoration: underline; }
+.sides a[aria-current] { background: var(--ink); color: #fff; }
 .guide { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding: 14px 24px; background: var(--lilac); border-bottom: 1.5px solid var(--ink); }
 .guide > div:first-child { flex: 1 1 320px; }
 .guide b { font-size: 1.125rem; }
@@ -133,6 +138,9 @@ main.guest.wide { max-width: 1040px; }
 .finish p { flex: 1 1 200px; }
 .finish.impossible { background: var(--pink); }
 .risk { font-weight: 600; }
+.plan { border-color: var(--plum); }
+.plan h3 { margin: 0; font-size: 1rem; }
+.phone { display: grid; gap: 8px; padding: 14px; border-radius: 12px; background: var(--paper); border: 1px solid var(--line); }
 
 /* Trip */
 .state { display: grid; gap: 6px; padding: 20px; border-radius: 16px; background: var(--sage); }
