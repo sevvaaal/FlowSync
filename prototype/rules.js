@@ -16,6 +16,17 @@ class RuleError extends Error {
 class FlowSync {
   constructor(db) {
     this.db = db;
+    this.addMissing();
+  }
+
+  /** Data saved by an older version of this page may not have all sample restaurants yet. */
+  addMissing() {
+    const known = new Set(this.db.restaurants.map((r) => r.id));
+    const all = FlowSync.fresh();
+    const add = (list, id) => this.db[list].push(...all[list].filter((item) => item[id] && !known.has(item[id])));
+    add("users", "restaurantId");
+    add("bookings", "restaurantId");
+    add("restaurants", "id");
   }
 
   static fresh() {
@@ -34,7 +45,11 @@ class FlowSync {
   ofRestaurant(id, day) {
     return this.db.bookings.filter((b) => b.restaurantId === id && b.day === day).sort((a, b) => a.time - b.time);
   }
-  trip(b) { return TRIPS[`${b.origin} ${b.restaurantId}`]; }
+  /** The other road that a driver can take. */
+  otherRoad(b) {
+    const start = STARTS[b.origin], place = RESTAURANTS.find((r) => r.id === b.restaurantId);
+    return start.side === place.side ? { name: "the coast road", extra: 4 } : { name: BRIDGES.other.name, extra: start.extra };
+  }
   /** Until when the table is kept. */
   limit(b) { return b.heldUntil ?? b.time + this.restaurant(b.restaurantId).grace; }
   delay(b) { return b.eta - b.time; }
@@ -82,6 +97,16 @@ class FlowSync {
     return this.db.bookings.filter((b) => !b.sample).map((b) => `${b.id}${this.guestQuestion(b) ?? ""}${this.staffQuestion(b) ?? ""}`).join();
   }
 
+  /** Restaurants for a search text and a district, the nearest by car first. */
+  search(text, district, origin) {
+    const plain = (t) => t.toLocaleLowerCase("tr").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replaceAll("ı", "i");
+    const words = plain(text).split(/\s+/).filter(Boolean);
+    return RESTAURANTS
+      .filter((r) => (!district || r.district === district)
+        && words.every((w) => plain(`${r.name} ${r.area} ${r.district} ${r.food}`).includes(w)))
+      .sort((a, b) => a[origin][0] - b[origin][0]);
+  }
+
   // ---- Accounts ----
   signIn(email, password) {
     const user = this.db.users.find((u) => u.email === email.trim().toLowerCase() && u.password === password);
@@ -97,7 +122,9 @@ class FlowSync {
   }
 
   // ---- UC-01, UC-02: book a table that is linked to a trip ----
-  minutes(origin, restaurantId, mode) { return TRIPS[`${origin} ${restaurantId}`][mode]; }
+  minutes(origin, restaurantId, mode) {
+    return RESTAURANTS.find((r) => r.id === restaurantId)[origin][Object.keys(MODES).indexOf(mode)];
+  }
   factor(b) { return b.mode === "DRIVE" && !b.otherRoad && b.day === 0 ? TRAFFIC[this.db.traffic][1] : 1; }
   checkSeats(restaurantId, day, time, party) {
     const left = this.seatsLeft(restaurantId, day, time);
@@ -242,18 +269,18 @@ class FlowSync {
 
   // ---- UC-06: a faster route or another time ----
   offerRoute(b) {
-    const trip = this.trip(b);
+    const road = this.otherRoad(b);
     if (!b.departed || b.mode !== "DRIVE" || b.otherRoad || b.offer || b.left < 10) return;
-    const eta = this.db.now + Math.ceil(b.left + trip.otherExtra) + b.walkIn;
+    const eta = this.db.now + Math.ceil(b.left + road.extra) + b.walkIn;
     if (b.eta - eta < STEP) return;
-    b.offer = { state: "OPEN", over: trip.other, eta, until: this.db.now + GUEST_ANSWER };
+    b.offer = { state: "OPEN", over: road.name, eta, until: this.db.now + GUEST_ANSWER };
   }
   answerRoute(b, yes) {
     if (b.offer?.state !== "OPEN") return;
     b.offer.state = yes ? "TAKEN" : "DECLINED";
     if (yes) {
       b.otherRoad = b.offer.over;
-      b.left += this.trip(b).otherExtra;
+      b.left += this.otherRoad(b).extra;
       this.tell(b, `New route over ${b.otherRoad}.`);
     }
     this.follow(b);

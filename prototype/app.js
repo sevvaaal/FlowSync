@@ -12,6 +12,7 @@ let draft = newDraft();
 let problem = null; // the last error, shown on the current screen
 let isNew = false; // sign-in page: create an account
 let cancelling = false;
+let find = { text: "", district: "" }; // the search on the first guest page
 let showControls = window.innerWidth > 700;
 
 function newDraft() {
@@ -31,6 +32,9 @@ const dayName = (day) => {
 };
 const button = (label, act, arg = "", kind = "", more = "") =>
   `<button type="button" class="${kind}" data-act="${act}" data-arg="${esc(arg)}" ${more}>${label}</button>`;
+const place = (id) => RESTAURANTS.find((r) => r.id === id);
+const starts = (selected) => Object.entries(STARTS).map(([id, s]) =>
+  `<option value="${id}" ${id === selected ? "selected" : ""}>${s.name}</option>`).join("");
 const errorBox = () => problem
   ? `<div class="error" role="alert">${esc(problem.message)}
       ${(problem.times ?? []).map((t) => button(clock(t), "pick-time", t)).join("")}</div>`
@@ -63,9 +67,9 @@ function signInScreen() {
       </form>
       <p class="samples">Just looking? Use a sample account:<br>
         ${button("Guest", "sample", "u-guest", "link")}
-        ${button("Moda Sofrası", "sample", "u-moda", "link")}
-        ${button("Karaköy Balıkhane", "sample", "u-karakoy", "link")}
       </p>
+      <p class="samples join"><select id="sample-staff" aria-label="Restaurant">${app.db.users.filter((u) => u.role === "STAFF").map((u) =>
+        `<option value="${u.id}">${esc(app.restaurant(u.restaurantId).name)}</option>`).join("")}</select>${button("Open restaurant", "sample-staff")}</p>
     </section>
   </main>`;
 }
@@ -73,13 +77,41 @@ function signInScreen() {
 function restaurantsScreen() {
   return `
   <h1 tabindex="-1">Where do you want to eat?</h1>
-  <ul class="list">
-    ${app.db.restaurants.map((r) => `
-      <li><button type="button" class="row" data-act="choose" data-arg="${r.id}">
-        <b>${esc(r.name)}</b><span>${esc(r.food)}, ${esc(r.area)}</span>
-      </button></li>`).join("")}
-  </ul>`;
+  <form class="search" role="search">
+    <label>Search <input id="find-text" name="find-text" type="search" value="${esc(find.text)}" placeholder="Name or food" autocomplete="off"></label>
+    <label>District <select id="find-district" name="find-district"><option value="">All</option>
+      ${[...new Set(RESTAURANTS.map((r) => r.district))].sort((a, b) => a.localeCompare(b, "tr")).map((d) =>
+        `<option ${d === find.district ? "selected" : ""}>${d}</option>`).join("")}</select></label>
+    <label>Starting from <select id="origin" name="origin">${starts(draft.origin)}</select></label>
+  </form>
+  <div id="results">${results()}</div>`;
 }
+
+/** The numbers on the map are the numbers in the list. */
+function results() {
+  const found = app.search(find.text, find.district, draft.origin);
+  if (!found.length) return `<p role="status">No restaurant matches. ${button("Show all restaurants", "find-all", "", "link")}</p>`;
+  const from = STARTS[draft.origin];
+  const time = (r) => Math.round(r[draft.origin][0] * TRAFFIC[app.db.traffic][1]);
+  return `
+  <figure class="map">
+    <svg viewBox="0 0 360 215" aria-hidden="true">${WATER}
+      <circle class="you" cx="${from.x}" cy="${from.y}" r="6"/>
+      ${found.map((r, i) => `<g class="pin" data-act="choose" data-arg="${r.id}"><title>${esc(r.name)}, ${r.area}</title>
+        <circle cx="${r.x}" cy="${r.y}" r="9"/><text x="${r.x}" y="${r.y + 3.5}" text-anchor="middle">${i + 1}</text></g>`).join("")}
+    </svg>
+    <figcaption>Sketch of Istanbul, not to scale. The black dot is ${from.name}.</figcaption>
+  </figure>
+  <div>
+    <p role="status" class="hint">${found.length} ${found.length === 1 ? "restaurant" : "restaurants"}, nearest first</p>
+    <ul class="list">${found.map((r, i) => `
+      <li><button type="button" class="row place" data-act="choose" data-arg="${r.id}">
+        <b>${esc(r.name)}</b><span>${r.food}, ${r.area} (${r.district})</span><span>${time(r)} min by car</span><i class="number">${i + 1}</i>
+      </button></li>`).join("")}</ul>
+  </div>`;
+}
+
+const WATER = `<path class="water" d="M262 0 C240 40 206 62 192 96 C184 116 172 128 160 142 C130 160 60 170 0 172 V215 H190 C196 190 176 170 190 150 C204 130 214 112 224 96 C244 66 268 40 284 0 Z"/>`;
 
 function timeScreen() {
   const r = app.restaurant(draft.restaurantId);
@@ -124,8 +156,7 @@ function tripScreen() {
   <p class="summary">${esc(r.name)}, ${people(draft.party)}, ${dayName(draft.day)} ${clock(draft.time)}</p>
   <form data-form="trip">
     <label>Starting from
-      <select id="origin" name="origin">${["maslak", "besiktas", "atasehir"].map((p) =>
-        `<option value="${p}" ${p === draft.origin ? "selected" : ""}>${PLACES[p].name}</option>`).join("")}</select>
+      <select id="origin" name="origin">${starts(draft.origin)}</select>
     </label>
     <fieldset><legend>Getting there by</legend><div class="options three">
       ${radios("mode", draft.mode, Object.entries(MODES).map(([value, label]) => {
@@ -180,23 +211,29 @@ function ruler(b, eta) {
 }
 
 function map(b) {
-  const from = PLACES[b.origin], to = PLACES[b.restaurantId];
+  const from = STARTS[b.origin], to = place(b.restaurantId);
   const midX = (from.x + to.x) / 2, midY = (from.y + to.y) / 2;
-  const bend = (d) => `M${from.x} ${from.y} Q${midX + d} ${midY} ${to.x} ${to.y}`;
-  const line = b.otherRoad ? 95 : 20;
-  const done = b.departed ? 1 - b.left / (b.otherRoad ? b.total + app.trip(b).otherExtra : b.total) : 0;
+  // The control point of the curve. A trip to the other side goes over one of the two bridges.
+  const via = (other) => {
+    if (from.side === to.side) return { x: midX + (other ? 34 : 10) * (to.side === "ASIA" ? 1 : -1), y: midY };
+    const bridge = other ? BRIDGES.other : BRIDGES.usual;
+    return { x: 2 * bridge.x - midX, y: 2 * bridge.y - midY };
+  };
+  const curve = (c) => `M${from.x} ${from.y} Q${c.x} ${c.y} ${to.x} ${to.y}`;
+  const road = via(Boolean(b.otherRoad));
+  const done = b.departed ? 1 - b.left / (b.otherRoad ? b.total + app.otherRoad(b).extra : b.total) : 0;
   const t = Math.min(1, Math.max(0, done)); // the point on the curve
   const spot = (p, c, q) => (1 - t) ** 2 * p + 2 * (1 - t) * t * c + t ** 2 * q;
   return `
   <figure class="map">
     <svg viewBox="0 0 360 215" role="img" aria-label="Sketch of the trip from ${from.name} to ${esc(app.restaurant(b.restaurantId).name)}">
-      <path class="water" d="M262 0 C240 40 206 62 192 96 C184 116 172 128 160 142 C130 160 60 170 0 172 V215 H190 C196 190 176 170 190 150 C204 130 214 112 224 96 C244 66 268 40 284 0 Z"/>
-      ${b.offer?.state === "OPEN" ? `<path class="road other" d="${bend(95)}"/>` : ""}
-      <path class="road" d="${bend(line)}"/>
+      ${WATER}
+      ${b.offer?.state === "OPEN" ? `<path class="road other" d="${curve(via(true))}"/>` : ""}
+      <path class="road" d="${curve(road)}"/>
       <circle class="end" cx="${from.x}" cy="${from.y}" r="5"/><circle class="end goal" cx="${to.x}" cy="${to.y}" r="7"/>
-      <circle class="you" cx="${spot(from.x, midX + line, to.x)}" cy="${spot(from.y, midY, to.y)}" r="7"/>
+      <circle class="you" cx="${spot(from.x, road.x, to.x)}" cy="${spot(from.y, road.y, to.y)}" r="7"/>
       <text x="${from.x - 10}" y="${from.y + 4}" text-anchor="end">${from.name}</text>
-      <text x="${to.x + 13}" y="${to.y + 5}">Restaurant</text>
+      <text x="${to.x + 13}" y="${to.y + 5}">${to.area}</text>
     </svg>
     <figcaption>Sketch, not to scale. ${MODES[b.mode]}${b.otherRoad ? `, over ${b.otherRoad}` : ""}, ${
       b.departed && b.left <= 0 ? "a few minutes to walk in" : `${mins(Math.ceil(b.left * app.factor(b)))} ${b.departed ? "to go" : "trip"}`}</figcaption>
@@ -379,7 +416,7 @@ function screen() {
     <span class="who">${esc(user.name)}</span>${button("Sign out", "sign-out")}</header>
   ${asks.filter((b) => location.hash !== `#booking/${b.id}`).map((b) =>
     `<p class="notice" role="alert">Your trip to ${esc(app.restaurant(b.restaurantId).name)} needs an answer. <a href="#booking/${b.id}">Open it</a></p>`).join("")}
-  <main class="${guest ? "guest" : "staff"}">${body}</main>`;
+  <main class="${guest ? "guest" : "staff"}${body.includes('id="results"') ? " wide" : ""}">${body}</main>`;
 }
 
 function controls() {
@@ -430,6 +467,7 @@ function enter(user) {
   isNew = false;
   write(sessionStorage, ME, userId);
   draft = newDraft();
+  find = { text: "", district: "" };
   const open = app.ofGuest(user.id).find((b) => app.isOpen(b));
   go(user.role === "STAFF" ? "#tonight" : open ? `#booking/${open.id}` : "#book");
 }
@@ -441,8 +479,10 @@ const ACTIONS = {
   "go": go,
   "toggle-new": () => { isNew = !isNew; },
   "sample": (id) => enter(app.user(id)),
+  "sample-staff": () => enter(app.user(document.getElementById("sample-staff").value)),
+  "find-all": () => { find = { text: "", district: "" }; },
   "sign-out": () => { userId = null; write(sessionStorage, ME, null); go("#"); },
-  "choose": (id) => { draft = { ...newDraft(), restaurantId: id, sharing: me().sharing }; go("#book/time"); },
+  "choose": (id) => { draft = { ...newDraft(), restaurantId: id, origin: draft.origin, sharing: me().sharing }; go("#book/time"); },
   "pick-time": (time) => { draft.time = Number(time); go("#book/time"); },
   "depart": () => app.depart(current()),
   "route": (yes) => app.answerRoute(current(), yes === "yes"),
@@ -502,9 +542,10 @@ document.addEventListener("change", (e) => {
   const { name, value } = e.target;
   const set = {
     "day": () => { draft.day = Number(value); if (!app.slots(draft.restaurantId, draft.day).some((s) => s.time === draft.time)) draft.time = null; },
+    "find-district": () => { find.district = value; },
     "party": () => { draft.party = Number(value); },
     "time": () => { draft.time = Number(value); },
-    "origin": () => { draft.origin = value; if (app.minutes(value, draft.restaurantId, draft.mode) > 90) draft.mode = "DRIVE"; },
+    "origin": () => { draft.origin = value; if (draft.restaurantId && app.minutes(value, draft.restaurantId, draft.mode) > 90) draft.mode = "DRIVE"; },
     "mode": () => { draft.mode = value; },
     "sharing": () => { draft.sharing = value; },
     "live-sharing": () => app.setSharing(current(), value),
@@ -512,6 +553,11 @@ document.addEventListener("change", (e) => {
     "board-day": () => { draft.day = Number(value); },
   }[name];
   if (set) perform(set);
+});
+document.addEventListener("input", (e) => {
+  if (e.target.name !== "find-text") return;
+  find.text = e.target.value;
+  document.getElementById("results").innerHTML = results(); // only the results, so the cursor stays in the field
 });
 window.addEventListener("hashchange", () => { problem = null; cancelling = false; saved = ""; render(); });
 window.addEventListener("storage", (e) => { // the other tab changed something

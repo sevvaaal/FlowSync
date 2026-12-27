@@ -5,7 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const code = ["data.js", "rules.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\n");
-const { FlowSync, clock } = vm.runInNewContext(`${code}\n;({ FlowSync, clock })`);
+const { FlowSync, clock, RESTAURANTS } = vm.runInNewContext(`${code}\n;({ FlowSync, clock, RESTAURANTS })`);
 
 const plan = { restaurantId: "r-moda", day: 0, time: 1200, party: 4, origin: "maslak", mode: "DRIVE", sharing: "ASK_FIRST" };
 function start(change = {}) {
@@ -137,6 +137,40 @@ test("traffic changes the departure time, and only today", () => {
   assert.equal(clock(today.app.leaveAt(today.b)), "19:01");
   assert.match(today.b.inbox[0].text, /Leave at 19:01/);
   assert.equal(clock(later.app.leaveAt(later.b)), "19:19");
+});
+test("15 restaurants with a trip from every start, and a staff account each", () => {
+  const { app } = start();
+  assert.equal(RESTAURANTS.length, 15);
+  for (const key of ["id", "name", "area"]) assert.equal(new Set(RESTAURANTS.map((r) => r[key])).size, 15, key);
+  for (const r of RESTAURANTS) {
+    for (const from of ["maslak", "besiktas", "atasehir"]) assert.ok(r[from].length === 3 && r[from].every((m) => m > 0), r.name);
+    assert.equal(app.db.users.filter((u) => u.restaurantId === r.id).length, 1);
+    assert.ok(app.slots(r.id, 0).every((s) => s.left >= 0), r.name);
+  }
+});
+test("search finds names, areas and food without Turkish letters", () => {
+  const { app } = start();
+  const names = (...a) => [...app.search(...a)].map((r) => r.name).join();
+  assert.equal(names("balik", "", "maslak"), "Karaköy Balıkhane,Rüzgâr Balık");
+  assert.equal(names("KÖFTE", "", "maslak"), "Kıyı Köfte");
+  assert.equal(names("", "Kadıköy", "maslak"), "Moda Sofrası,Sahil Makarna");
+  assert.equal(names("", "", "atasehir").split(",")[0], "Anadolu Tandır");
+  assert.equal(names("sushi", "", "maslak"), "");
+});
+test("data saved with two restaurants gets the others, and keeps its bookings", () => {
+  const { app, b } = start();
+  const old = JSON.parse(JSON.stringify(app.db));
+  const two = (id) => !id || ["r-moda", "r-karakoy"].includes(id);
+  old.restaurants = old.restaurants.filter((r) => two(r.id));
+  old.restaurants[0].grace = 25;
+  old.users = old.users.filter((u) => two(u.restaurantId));
+  old.bookings = old.bookings.filter((x) => two(x.restaurantId));
+  const again = new FlowSync(old);
+  assert.equal(again.db.restaurants.length, 15);
+  assert.equal(again.restaurant("r-moda").grace, 25);
+  assert.equal(again.db.users.length, app.db.users.length);
+  assert.equal(again.db.bookings.length, app.db.bookings.length);
+  assert.equal(again.booking(b.id).guestName, "Deniz A.");
 });
 test("accounts", () => {
   const { app } = start();

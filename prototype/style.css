@@ -62,6 +62,17 @@ main.staff { max-width: 960px; }
 .row { display: grid; gap: 2px; width: 100%; padding: 16px 18px; text-align: left; border-radius: 16px; }
 .row b { font-size: 1.125rem; }
 .row span { font-weight: 400; }
+main.guest.wide { max-width: 1040px; }
+.search { grid-template-columns: 2fr 1fr 1fr; gap: 12px; }
+#results { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+#results .map { position: sticky; top: 16px; }
+#results .list { margin-top: 8px; }
+.place { position: relative; padding-left: 60px; }
+.number { position: absolute; left: 16px; top: 18px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--plum); color: #fff; font-size: 0.875rem; }
+.pin { cursor: pointer; }
+.map .pin circle { fill: var(--plum); stroke: #fff; stroke-width: 1.5; }
+.map .pin:hover circle { fill: var(--ink); }
+.map .pin text { fill: #fff; stroke: none; font-size: 9.5px; font-weight: 700; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
 .chip, .option { position: relative; cursor: pointer; }
@@ -139,6 +150,12 @@ th, td { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); font-v
 
 @media (max-width: 800px) {
   .entry { grid-template-columns: minmax(0, 440px); justify-content: center; padding-top: 32px; }
+}
+@media (max-width: 760px) {
+  .search { grid-template-columns: 1fr 1fr; }
+  .search label:first-child { grid-column: 1 / -1; }
+  #results { grid-template-columns: minmax(0, 1fr); }
+  #results .map { position: static; }
 }
 @media (max-width: 560px) {
   .bar { padding: 8px 14px; }

@@ -109,7 +109,7 @@ cd frontend && npm test && npm run build:pages
 ## The prototype without a server
 
 `prototype/index.html` is a separate, smaller version made only with HTML, CSS and JavaScript. Download the repository and
-open the file: it needs no server, no internet and no library. Its sample data is in `prototype/data.js`, and changes stay in
+open the file: it needs no server, no internet and no library. Its 15 restaurants are invented (`prototype/data.js`), its map is a sketch, and changes stay in
 the browser's localStorage. Open it in two tabs to see the guest and the restaurant at the same time. The dark bar at the
 bottom moves the clock and changes the traffic. The first sketches of the screens are in `wireframes/index.html`.
 
