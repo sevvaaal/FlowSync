@@ -1,0 +1,524 @@
+// The screens. Everything is kept in localStorage, so the guest and the
+// restaurant can be open in two tabs of the same browser.
+const KEY = "flowsync-prototype";
+const ME = "flowsync-prototype-user";
+
+const read = (store, key) => { try { return JSON.parse(store.getItem(key)); } catch { return null; } };
+const write = (store, key, value) => { try { store.setItem(key, JSON.stringify(value)); } catch { /* keep it in memory */ } };
+
+let app = new FlowSync(read(localStorage, KEY) ?? FlowSync.fresh());
+let userId = read(sessionStorage, ME);
+let draft = newDraft();
+let problem = null; // the last error, shown on the current screen
+let isNew = false; // sign-in page: create an account
+let cancelling = false;
+let showControls = window.innerWidth > 700;
+
+function newDraft() {
+  return { restaurantId: null, day: 0, time: null, party: 2, origin: "maslak", mode: "DRIVE", sharing: null };
+}
+
+// ---- Small helpers ----
+const esc = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const me = () => app.user(userId);
+const mins = (n) => `${n} min`;
+const people = (n) => `${n} ${n === 1 ? "guest" : "guests"}`;
+const dayName = (day) => {
+  if (day === 0) return "Today";
+  const date = new Date();
+  date.setDate(date.getDate() + day);
+  return date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+};
+const button = (label, act, arg = "", kind = "", more = "") =>
+  `<button type="button" class="${kind}" data-act="${act}" data-arg="${esc(arg)}" ${more}>${label}</button>`;
+const errorBox = () => problem
+  ? `<div class="error" role="alert">${esc(problem.message)}
+      ${(problem.times ?? []).map((t) => button(clock(t), "pick-time", t)).join("")}</div>`
+  : "";
+const radios = (name, value, options) => options.map((o) => `
+  <label class="option ${o.off ? "off" : ""}">
+    <input type="radio" name="${name}" id="${name}-${o.value}" value="${o.value}" ${o.value === value ? "checked" : ""} ${o.off ? "disabled" : ""}>
+    <span><b>${o.label}</b>${o.hint ? `<small>${o.hint}</small>` : ""}</span>
+  </label>`).join("");
+
+// ---- Screens ----
+function signInScreen() {
+  return `
+  <main class="entry">
+    <section class="intro">
+      <p class="name">FlowSync</p>
+      <h1 tabindex="-1">Arrive on time, or let the restaurant know.</h1>
+      <p>FlowSync tells you when to leave for your table. If you run late, the restaurant hears about it only if you agree.</p>
+    </section>
+    <section>
+      <form class="card" data-form="${isNew ? "register" : "sign-in"}">
+        <h2>${isNew ? "Create your account" : "Sign in"}</h2>
+        ${isNew ? `<label>Name <input id="name" name="name" required maxlength="60" autocomplete="name"></label>` : ""}
+        <label>E-mail <input id="email" name="email" type="email" required maxlength="100" autocomplete="username"></label>
+        <label>Password <input id="password" name="password" type="password" required ${isNew ? 'minlength="6"' : ""} autocomplete="${isNew ? "new-password" : "current-password"}"></label>
+        ${isNew ? `<p class="hint">At least 6 characters. This is a prototype that stores it unprotected in your browser: do not use a real password.</p>` : ""}
+        ${errorBox()}
+        <button class="primary">${isNew ? "Create account" : "Sign in"}</button>
+        ${button(isNew ? "I already have an account" : "Create an account", "toggle-new", "", "link")}
+      </form>
+      <p class="samples">Just looking? Use a sample account:<br>
+        ${button("Guest", "sample", "u-guest", "link")}
+        ${button("Moda Sofrası", "sample", "u-moda", "link")}
+        ${button("Karaköy Balıkhane", "sample", "u-karakoy", "link")}
+      </p>
+    </section>
+  </main>`;
+}
+
+function restaurantsScreen() {
+  return `
+  <h1 tabindex="-1">Where do you want to eat?</h1>
+  <ul class="list">
+    ${app.db.restaurants.map((r) => `
+      <li><button type="button" class="row" data-act="choose" data-arg="${r.id}">
+        <b>${esc(r.name)}</b><span>${esc(r.food)}, ${esc(r.area)}</span>
+      </button></li>`).join("")}
+  </ul>`;
+}
+
+function timeScreen() {
+  const r = app.restaurant(draft.restaurantId);
+  const slots = app.slots(r.id, draft.day);
+  return `
+  ${button("Back", "go", "#book", "link back")}
+  <h1 tabindex="-1">${esc(r.name)}</h1>
+  <form data-form="time">
+    <div class="two">
+      <label>Day
+        <select id="day" name="day">${Array.from({ length: DAYS }, (_, d) =>
+          `<option value="${d}" ${d === draft.day ? "selected" : ""}>${dayName(d)}</option>`).join("")}</select>
+      </label>
+      <label>Guests
+        <select id="party" name="party">${Array.from({ length: 12 }, (_, i) =>
+          `<option ${i + 1 === draft.party ? "selected" : ""}>${i + 1}</option>`).join("")}</select>
+      </label>
+    </div>
+    <fieldset>
+      <legend>Time</legend>
+      <div class="chips">
+        ${slots.map((s) => `
+          <label class="chip ${s.left < draft.party ? "full" : ""}">
+            <input type="radio" name="time" id="time-${s.time}" value="${s.time}" ${s.time === draft.time ? "checked" : ""}>
+            <span>${clock(s.time)}<small>${s.left < 1 ? "full" : `${s.left} left`}</small></span>
+          </label>`).join("") || `<p class="hint">No times are left today. Choose another day.</p>`}
+      </div>
+    </fieldset>
+    ${errorBox()}
+    <button class="primary" ${draft.time === null ? "disabled" : ""}>Continue</button>
+  </form>`;
+}
+
+function tripScreen() {
+  const r = app.restaurant(draft.restaurantId);
+  const minutes = app.minutes(draft.origin, r.id, draft.mode);
+  const factor = draft.mode === "DRIVE" && draft.day === 0 ? TRAFFIC[app.db.traffic][1] : 1;
+  const leave = draft.time - WALK_IN - Math.round(minutes * factor);
+  return `
+  ${button("Back", "go", "#book/time", "link back")}
+  <h1 tabindex="-1">How do you get there?</h1>
+  <p class="summary">${esc(r.name)}, ${people(draft.party)}, ${dayName(draft.day)} ${clock(draft.time)}</p>
+  <form data-form="trip">
+    <label>Starting from
+      <select id="origin" name="origin">${["maslak", "besiktas", "atasehir"].map((p) =>
+        `<option value="${p}" ${p === draft.origin ? "selected" : ""}>${PLACES[p].name}</option>`).join("")}</select>
+    </label>
+    <fieldset><legend>Getting there by</legend><div class="options three">
+      ${radios("mode", draft.mode, Object.entries(MODES).map(([value, label]) => {
+        const time = app.minutes(draft.origin, r.id, value);
+        return { value, label, hint: time > 90 ? "too far" : mins(time), off: time > 90 };
+      }))}
+    </div></fieldset>
+    <fieldset><legend>If you run late, tell the restaurant?</legend><div class="options">
+      ${radios("sharing", draft.sharing, Object.entries(SHARING).map(([value, s]) => ({ value, label: s.label, hint: s.hint })))}
+    </div></fieldset>
+    <p class="hint">Your location is never shared.</p>
+    ${errorBox()}
+    <div class="finish">
+      <p>Leave at <b>${clock(Math.max(leave, draft.day ? 0 : app.db.now))}</b> to arrive on time</p>
+      <button class="primary">Book table</button>
+    </div>
+  </form>`;
+}
+
+const STATUS = {
+  CONFIRMED: "Confirmed", OVERDUE: "Running late", DELAY_HOLD: "Table held", RESCHEDULED: "New time",
+  COMPLETED: "Arrived", CANCELLED: "Cancelled",
+};
+
+function bookingsScreen() {
+  const all = app.ofGuest(userId);
+  const open = all.filter((b) => app.isOpen(b));
+  const past = all.filter((b) => !app.isOpen(b));
+  const row = (b) => `
+    <li><button type="button" class="row" data-act="go" data-arg="#booking/${b.id}">
+      <b>${dayName(b.day)} ${clock(b.time)}, ${esc(app.restaurant(b.restaurantId).name)}</b>
+      <span>${people(b.party)} <i class="tag ${b.status.toLowerCase()}">${STATUS[b.status]}</i></span>
+    </button></li>`;
+  return `
+  <h1 tabindex="-1">My bookings</h1>
+  ${open.length ? `<ul class="list">${open.map(row).join("")}</ul>` : `<p>You have no booking yet.</p>`}
+  ${button("Book a table", "go", "#book", "primary")}
+  ${past.length ? `<h2>Earlier</h2><ul class="list">${past.map(row).join("")}</ul>` : ""}`;
+}
+
+/** Booked time, the time the table is kept, and the arrival on one line. */
+function ruler(b, eta) {
+  const from = Math.min(b.time, eta) - 8;
+  const to = Math.max(app.limit(b), eta) + 8;
+  const at = (m) => `${((m - from) / (to - from)) * 100}%`;
+  return `
+  <div class="ruler" role="img" aria-label="Booked ${clock(b.time)}, table kept until ${clock(app.limit(b))}, arrival ${clock(eta)}">
+    <div class="track"><i class="kept" style="left:${at(b.time)};right:calc(100% - ${at(app.limit(b))})"></i>
+      <i class="eta ${eta > app.limit(b) ? "late" : ""}" style="left:${at(eta)}"><b>${clock(eta)}</b></i></div>
+    <p style="margin-left:min(${at(b.time)}, 100% - 220px)">Booked ${clock(b.time)}, kept until ${clock(app.limit(b))}</p>
+  </div>`;
+}
+
+function map(b) {
+  const from = PLACES[b.origin], to = PLACES[b.restaurantId];
+  const midX = (from.x + to.x) / 2, midY = (from.y + to.y) / 2;
+  const bend = (d) => `M${from.x} ${from.y} Q${midX + d} ${midY} ${to.x} ${to.y}`;
+  const line = b.otherRoad ? 95 : 20;
+  const done = b.departed ? 1 - b.left / (b.otherRoad ? b.total + app.trip(b).otherExtra : b.total) : 0;
+  const t = Math.min(1, Math.max(0, done)); // the point on the curve
+  const spot = (p, c, q) => (1 - t) ** 2 * p + 2 * (1 - t) * t * c + t ** 2 * q;
+  return `
+  <figure class="map">
+    <svg viewBox="0 0 360 215" role="img" aria-label="Sketch of the trip from ${from.name} to ${esc(app.restaurant(b.restaurantId).name)}">
+      <path class="water" d="M262 0 C240 40 206 62 192 96 C184 116 172 128 160 142 C130 160 60 170 0 172 V215 H190 C196 190 176 170 190 150 C204 130 214 112 224 96 C244 66 268 40 284 0 Z"/>
+      ${b.offer?.state === "OPEN" ? `<path class="road other" d="${bend(95)}"/>` : ""}
+      <path class="road" d="${bend(line)}"/>
+      <circle class="end" cx="${from.x}" cy="${from.y}" r="5"/><circle class="end goal" cx="${to.x}" cy="${to.y}" r="7"/>
+      <circle class="you" cx="${spot(from.x, midX + line, to.x)}" cy="${spot(from.y, midY, to.y)}" r="7"/>
+      <text x="${from.x - 10}" y="${from.y + 4}" text-anchor="end">${from.name}</text>
+      <text x="${to.x + 13}" y="${to.y + 5}">Restaurant</text>
+    </svg>
+    <figcaption>Sketch, not to scale. ${MODES[b.mode]}${b.otherRoad ? `, over ${b.otherRoad}` : ""}, ${
+      b.departed && b.left <= 0 ? "a few minutes to walk in" : `${mins(Math.ceil(b.left * app.factor(b)))} ${b.departed ? "to go" : "trip"}`}</figcaption>
+  </figure>`;
+}
+
+function headline(b) {
+  if (b.status === "COMPLETED") return "You have arrived";
+  if (b.status === "CANCELLED") return "Booking cancelled";
+  if (b.status === "OVERDUE") return `${app.delay(b)} min late`;
+  if (b.status === "DELAY_HOLD") return `Table held until ${clock(b.heldUntil)}`;
+  if (b.departed) return b.status === "RESCHEDULED" ? `New time: ${clock(b.time)}` : "On your way, on time";
+  if (b.day > 0) return "Table booked";
+  return b.reminded ? "Time to leave" : `Leave at ${clock(app.leaveAt(b))}`;
+}
+
+function question(b) {
+  const kind = app.guestQuestion(b);
+  const panel = (title, text, yes, no) => `
+    <section class="question" aria-live="assertive"><h2>${title}</h2>${text}<div class="actions">${yes}${no}</div></section>`;
+  if (kind === "PROPOSAL") {
+    return panel(`Move your table to ${clock(b.proposal.time)}?`, "<p>The restaurant offers this time. Your booking changes only if you accept.</p>",
+      button(`Accept ${clock(b.proposal.time)}`, "proposal", "yes", "primary"), button(`Keep ${clock(b.time)}`, "proposal", "no"));
+  }
+  if (kind === "ROUTE") {
+    return panel("A faster route", `
+      <dl><div><dt>Your route</dt><dd>${clock(b.eta)}</dd></div><div><dt>Over ${b.offer.over}</dt><dd>${clock(b.offer.eta)}</dd></div></dl>
+      <p>No answer by ${clock(b.offer.until)} means you stay on your route.</p>`,
+      button("Take it", "route", "yes", "primary"), button("Stay on mine", "route", "no"));
+  }
+  if (kind === "SHARE") {
+    return panel("Tell the restaurant?", `
+      <p>They will see <b>“arriving ${clock(b.eta)}, ${app.delay(b)} min late”</b>. They never see your location. No answer by ${clock(b.late.until)} means no.</p>`,
+      button("Tell them", "share", "yes", "primary"), button("Don’t tell", "share", "no"));
+  }
+  return "";
+}
+
+function bookingScreen(id) {
+  const b = app.booking(id);
+  if (!b || b.guestId !== userId) return `<h1 tabindex="-1">We cannot find this booking</h1>${button("My bookings", "go", "#bookings", "primary")}`;
+  const r = app.restaurant(b.restaurantId);
+  const open = app.isOpen(b);
+  const soon = b.day === 0 && !b.departed && app.db.now >= app.leaveAt(b) - 15;
+  return `
+  <header class="state ${b.status.toLowerCase()}">
+    <p>${esc(r.name)}, ${people(b.party)}, ${dayName(b.day)} ${clock(b.time)}</p>
+    <h1 tabindex="-1">${headline(b)}</h1>
+    ${open && b.day === 0 ? ruler(b, b.eta) : ""}
+  </header>
+  ${question(b)}
+  ${open && soon ? button("I’m on my way", "depart", "", "primary wide") : ""}
+  ${open && b.day === 0 && !b.departed && !soon ? `<p>We remind you when it is time to leave.</p>` : ""}
+  ${open && b.day > 0 ? `<p>We plan your trip on the day itself and tell you when to leave.</p>` : ""}
+  ${b.request ? `<section class="card"><h2>You asked for ${clock(b.request.time)}</h2><p>Your table stays booked for ${clock(b.time)} until the restaurant answers.</p></section>` : ""}
+  ${app.canAskLater(b) ? `<section class="card"><h2>Ask for a later table</h2><p>The restaurant sees the time you ask for and has to agree.</p>
+    <div class="actions">${app.laterTimes(b).map((t) => button(`Ask for ${clock(t)}`, "later", t)).join("")}</div></section>` : ""}
+  ${errorBox()}
+  ${open ? map(b) : ""}
+  ${open ? `<form><fieldset><legend>If you run late, tell the restaurant?</legend><div class="options three">
+    ${radios("live-sharing", b.sharing, Object.entries(SHARING).map(([value, s]) => ({ value, label: s.label })))}</div></fieldset>
+    <p class="hint">${SHARING[b.sharing].hint}</p></form>` : ""}
+  <section><h2>Notifications</h2>${lines(b.inbox.slice(0, 5), "Nothing yet.")}</section>
+  ${!open ? button("Book another table", "go", "#book", "primary") : cancelling ? `
+    <section class="card" role="alertdialog" aria-label="Cancel booking"><h2>Cancel this booking?</h2><div class="actions">
+      ${button("Yes, cancel it", "cancel", "", "primary")}${button("Keep it", "ask-cancel")}</div></section>`
+    : button("Cancel booking", "ask-cancel", "", "link")}`;
+}
+
+const lines = (items, none) => items.length
+  ? `<ol class="lines">${items.map((i) => `<li><time>${clock(i.time)}</time><span>${esc(i.text)}</span></li>`).join("")}</ol>`
+  : `<p class="hint">${none}</p>`;
+
+function privacyScreen() {
+  const mine = app.ofGuest(userId).filter((b) => b.log.length);
+  return `
+  <h1 tabindex="-1">What restaurants see</h1>
+  <p>A restaurant can see your name, your booking and, if you agree, your arrival time. It never sees where you are.</p>
+  <form><fieldset><legend>For new bookings, start with</legend><div class="options">
+    ${radios("default-sharing", me().sharing, Object.entries(SHARING).map(([value, s]) => ({ value, label: s.label, hint: s.hint })))}
+  </div></fieldset></form>
+  ${mine.map((b) => {
+    const seen = app.sharedEta(b);
+    return `<section><h2>${esc(app.restaurant(b.restaurantId).name)}, ${dayName(b.day)} ${clock(b.time)}</h2>
+      ${app.isOpen(b) ? `<p class="now ${seen === null ? "" : "on"}">${seen === null ? "Your arrival time is hidden." : `They see: arriving ${clock(seen)}.`}
+        ${seen !== null ? button("Stop sharing", "stop", b.id, "link") : ""}</p>` : ""}
+      ${lines(b.log, "")}</section>`;
+  }).join("") || `<p class="hint">Nothing has been shared yet. Your choices for each booking appear here.</p>`}`;
+}
+
+// ---- Restaurant ----
+function tonightScreen() {
+  const r = app.restaurant(me().restaurantId);
+  const rows = app.ofRestaurant(r.id, draft.day);
+  const waiting = rows.filter((b) => app.staffQuestion(b));
+  return `
+  <header class="title">
+    <h1 tabindex="-1">${esc(r.name)}</h1>
+    <label>Day <select id="board-day" name="board-day">${Array.from({ length: DAYS }, (_, d) =>
+      `<option value="${d}" ${d === draft.day ? "selected" : ""}>${dayName(d)}</option>`).join("")}</select></label>
+  </header>
+  <p role="status">${waiting.length ? `${waiting.length} ${waiting.length === 1 ? "guest needs" : "guests need"} an answer` : "Nothing to answer"}</p>
+  ${errorBox()}
+  ${waiting.map(staffCard).join("")}
+  <div class="scroll"><table>
+    <thead><tr><th>Time</th><th>Guest</th><th>Seats</th><th>Arrival</th><th>Status</th></tr></thead>
+    <tbody>${rows.map((b) => {
+      const eta = b.sample ? (b.sharing === "AUTO_SHARE" && app.isOpen(b) ? b.eta : null) : app.sharedEta(b);
+      return `<tr class="${app.isOpen(b) ? "" : "done"}"><td><b>${clock(b.time)}</b></td><td>${esc(b.guestName)}</td><td>${b.party}</td>
+        <td>${eta !== null ? clock(eta) : app.isOpen(b) ? `<span class="hint">not shared</span>` : ""}</td>
+        <td><i class="tag ${publicStatus(b).toLowerCase()}">${STATUS[publicStatus(b)]}${b.status === "DELAY_HOLD" ? ` until ${clock(b.heldUntil)}` : ""}</i>
+        ${b.proposal ? `<small>offered ${clock(b.proposal.time)}</small>` : ""}
+        ${!b.sample && app.canRelease(b) && !app.staffQuestion(b) ? button("Release table", "release", b.id, "link") : ""}</td></tr>`;
+    }).join("") || `<tr><td colspan="5">No bookings on this day.</td></tr>`}</tbody>
+  </table></div>`;
+}
+
+/** A delay that the guest did not share must not show up in the status either. */
+const publicStatus = (b) => (b.status === "OVERDUE" && app.sharedEta(b) === null ? "CONFIRMED" : b.status);
+
+function staffCard(b) {
+  const who = `${esc(b.guestName)}, ${people(b.party)}`;
+  if (app.staffQuestion(b) === "TIME") {
+    return `<article class="alert ask" aria-live="polite"><h2>${who}: asks for ${clock(b.request.time)} instead of ${clock(b.time)}</h2>
+      <div class="actions">${button(`Move to ${clock(b.request.time)}`, "request", `${b.id} yes`, "primary")}${button(`Keep ${clock(b.time)}`, "request", `${b.id} no`)}</div></article>`;
+  }
+  const free = app.helpfulTimes(b);
+  return `<article class="alert" aria-live="polite"><h2>${who}: ${app.delay(b)} min late</h2>
+    ${ruler(b, b.eta)}
+    <p>${b.late.handled ? `No answer by ${clock(b.late.staffUntil)}, so the table is kept until ${clock(app.limit(b))}. You can still act.`
+      : `Answer by ${clock(b.late.staffUntil)}. After that, the table is kept until ${clock(app.limit(b))}.`}</p>
+    <div class="actions">
+      ${button("Hold 15 min longer", "hold", `${b.id} 15`, "primary")}${button("Hold 30 min longer", "hold", `${b.id} 30`, "primary")}
+      ${free.length ? `<span class="join"><select id="offer-${b.id}" aria-label="New time to offer">${free.map((t) => `<option value="${t}">${clock(t)}</option>`).join("")}</select>${button("Offer this time", "offer", b.id)}</span>` : ""}
+      ${app.canRelease(b) ? button("Release table", "release", b.id) : ""}
+    </div>
+    ${app.canRelease(b) ? "" : `<p class="hint">You can release the table after ${clock(app.limit(b))}.</p>`}</article>`;
+}
+
+function rulesScreen() {
+  const r = app.restaurant(me().restaurantId);
+  return `
+  <h1 tabindex="-1">Table rules</h1>
+  <form data-form="rules" class="card">
+    <label>Seats for each time <input id="seats" name="seats" type="number" min="1" max="200" required value="${r.seats}"></label>
+    <label>Waiting time in minutes <input id="grace" name="grace" type="number" min="0" max="60" required value="${r.grace}"></label>
+    <p class="hint">A guest counts as late after the waiting time. It also applies when nobody answers a delay within 5 minutes.</p>
+    ${errorBox()}
+    <button class="primary">Save rules</button>
+    <p role="status">${saved}</p>
+  </form>`;
+}
+let saved = "";
+
+// ---- Frame ----
+const NAV = {
+  GUEST: [["#book", "Book"], ["#bookings", "My bookings"], ["#privacy", "Privacy"]],
+  STAFF: [["#tonight", "Bookings"], ["#rules", "Table rules"]],
+};
+
+function screen() {
+  const user = me();
+  if (!user) return signInScreen();
+  const [page, sub] = location.hash.split("/");
+  const guest = user.role === "GUEST";
+  let body;
+  if (guest) {
+    if (page === "#booking") body = bookingScreen(sub);
+    else if (page === "#privacy") body = privacyScreen();
+    else if (page === "#bookings") body = bookingsScreen();
+    else if (sub === "trip" && draft.restaurantId && draft.time !== null) body = tripScreen();
+    else if (sub && draft.restaurantId) body = timeScreen();
+    else body = restaurantsScreen();
+  } else body = page === "#rules" ? rulesScreen() : tonightScreen();
+  const asks = guest ? app.ofGuest(userId).filter((b) => app.guestQuestion(b)) : [];
+  const here = guest ? (page === "#booking" ? "#bookings" : NAV.GUEST.some(([h]) => h === page) ? page : "#book") : page === "#rules" ? "#rules" : "#tonight";
+  return `
+  <header class="bar"><b class="name">FlowSync</b>
+    <nav aria-label="Main">${NAV[user.role].map(([href, label]) => `<a href="${href}" ${href === here ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+    <span class="who">${esc(user.name)}</span>${button("Sign out", "sign-out")}</header>
+  ${asks.filter((b) => location.hash !== `#booking/${b.id}`).map((b) =>
+    `<p class="notice" role="alert">Your trip to ${esc(app.restaurant(b.restaurantId).name)} needs an answer. <a href="#booking/${b.id}">Open it</a></p>`).join("")}
+  <main class="${guest ? "guest" : "staff"}">${body}</main>`;
+}
+
+function controls() {
+  if (!me()) return "";
+  return `<aside aria-label="Test controls">
+    ${button(showControls ? "Hide test controls" : "Test controls", "toggle-controls", "", "link", `aria-expanded="${showControls}"`)}
+    <span>Time <b>${clock(app.db.now)}</b></span>
+    ${showControls ? `
+    ${button("+1 min", "advance", 1)}${button("+5 min", "advance", 5)}${button("Next event", "next-event")}
+    <span class="join" role="group" aria-label="Traffic"><span>Traffic</span>${Object.entries(TRAFFIC).map(([key, [label]]) =>
+      button(label, "traffic", key, "", `aria-pressed="${key === app.db.traffic}"`)).join("")}</span>
+    ${button("Start over", "reset")}` : ""}</aside>`;
+}
+
+let shownPage = null;
+function render() {
+  const root = document.getElementById("app");
+  const page = `${userId} ${location.hash} ${isNew}`;
+  const same = page === shownPage;
+  const focus = document.activeElement;
+  const key = focus?.id ? `#${CSS.escape(focus.id)}`
+    : focus?.dataset?.act ? `[data-act="${focus.dataset.act}"][data-arg="${CSS.escape(focus.dataset.arg)}"]` : null;
+  const typed = same ? [...root.querySelectorAll("form[data-form] input:not([type=radio]), .alert select")].map((i) => [i.id, i.value]) : [];
+  root.innerHTML = screen();
+  document.getElementById("controls").innerHTML = controls();
+  for (const [id, value] of typed) {
+    const input = document.getElementById(id);
+    if (input) input.value = value;
+  }
+  if (same && key) document.querySelector(key)?.focus({ preventScroll: true });
+  if (!same && shownPage !== null) {
+    window.scrollTo(0, 0);
+    root.querySelector("h1")?.focus({ preventScroll: true });
+  }
+  shownPage = page;
+}
+
+const go = (hash) => {
+  problem = null;
+  cancelling = false;
+  saved = "";
+  if (location.hash === hash) render();
+  else location.hash = hash; // the hashchange event draws the screen
+};
+
+function enter(user) {
+  userId = user.id;
+  isNew = false;
+  write(sessionStorage, ME, userId);
+  draft = newDraft();
+  const open = app.ofGuest(user.id).find((b) => app.isOpen(b));
+  go(user.role === "STAFF" ? "#tonight" : open ? `#booking/${open.id}` : "#book");
+}
+
+const current = () => app.booking(location.hash.split("/")[1]);
+const pair = (arg) => { const [id, value] = arg.split(" "); return [app.booking(id), value]; };
+
+const ACTIONS = {
+  "go": go,
+  "toggle-new": () => { isNew = !isNew; },
+  "sample": (id) => enter(app.user(id)),
+  "sign-out": () => { userId = null; write(sessionStorage, ME, null); go("#"); },
+  "choose": (id) => { draft = { ...newDraft(), restaurantId: id, sharing: me().sharing }; go("#book/time"); },
+  "pick-time": (time) => { draft.time = Number(time); go("#book/time"); },
+  "depart": () => app.depart(current()),
+  "route": (yes) => app.answerRoute(current(), yes === "yes"),
+  "share": (yes) => app.answerSharing(current(), yes === "yes"),
+  "proposal": (yes) => app.answerProposal(current(), yes === "yes"),
+  "later": (time) => app.askLater(current(), Number(time)),
+  "ask-cancel": () => { cancelling = !cancelling; },
+  "cancel": () => { app.cancel(current()); cancelling = false; },
+  "stop": (id) => app.setSharing(app.booking(id), "PRIVATE"),
+  "hold": (arg) => { const [b, m] = pair(arg); app.hold(b, Number(m)); },
+  "offer": (id) => app.propose(app.booking(id), Number(document.getElementById(`offer-${id}`).value)),
+  "request": (arg) => { const [b, yes] = pair(arg); app.answerRequest(b, yes === "yes"); },
+  "release": (id) => app.release(app.booking(id)),
+  "toggle-controls": () => { showControls = !showControls; },
+  "advance": (n) => app.advance(Number(n)),
+  "next-event": () => {
+    const events = () => JSON.stringify(app.db.bookings.filter((b) => !b.sample).map((b) => [b.inbox.length, b.log.length])) + app.questions();
+    const before = events();
+    for (let i = 0; i < 120 && events() === before; i++) app.tick();
+  },
+  "traffic": (t) => app.setTraffic(t),
+  "reset": () => { app = new FlowSync(FlowSync.fresh()); draft = newDraft(); if (!me()) ACTIONS["sign-out"](); else go(me().role === "STAFF" ? "#tonight" : "#book"); },
+};
+
+const FORMS = {
+  "sign-in": (f) => enter(app.signIn(f.get("email"), f.get("password"))),
+  "register": (f) => enter(app.register(f.get("name"), f.get("email"), f.get("password"))),
+  "time": () => { app.checkSeats(draft.restaurantId, draft.day, draft.time, draft.party); go("#book/trip"); },
+  "trip": () => { const b = app.book(me(), draft); draft = newDraft(); go(`#booking/${b.id}`); },
+  "rules": (f) => { app.setRules(app.restaurant(me().restaurantId), Number(f.get("seats")), Number(f.get("grace"))); saved = "Saved."; },
+};
+
+function perform(work) {
+  problem = null;
+  saved = "";
+  try {
+    work();
+  } catch (error) {
+    if (!(error instanceof RuleError)) throw error;
+    problem = error;
+  }
+  write(localStorage, KEY, app.db);
+  render();
+  document.querySelector(".error")?.scrollIntoView({ block: "center" });
+}
+
+document.addEventListener("click", (e) => {
+  const target = e.target.closest("[data-act]");
+  if (target) perform(() => ACTIONS[target.dataset.act](target.dataset.arg));
+});
+document.addEventListener("submit", (e) => {
+  e.preventDefault();
+  const form = e.target.dataset.form;
+  if (form) perform(() => FORMS[form](new FormData(e.target)));
+});
+document.addEventListener("change", (e) => {
+  const { name, value } = e.target;
+  const set = {
+    "day": () => { draft.day = Number(value); if (!app.slots(draft.restaurantId, draft.day).some((s) => s.time === draft.time)) draft.time = null; },
+    "party": () => { draft.party = Number(value); },
+    "time": () => { draft.time = Number(value); },
+    "origin": () => { draft.origin = value; if (app.minutes(value, draft.restaurantId, draft.mode) > 90) draft.mode = "DRIVE"; },
+    "mode": () => { draft.mode = value; },
+    "sharing": () => { draft.sharing = value; },
+    "live-sharing": () => app.setSharing(current(), value),
+    "default-sharing": () => { me().sharing = value; },
+    "board-day": () => { draft.day = Number(value); },
+  }[name];
+  if (set) perform(set);
+});
+window.addEventListener("hashchange", () => { problem = null; cancelling = false; saved = ""; render(); });
+window.addEventListener("storage", (e) => { // the other tab changed something
+  if (e.key !== KEY) return;
+  app = new FlowSync(read(localStorage, KEY) ?? FlowSync.fresh());
+  render();
+});
+
+if (userId && !me()) userId = null;
+render();

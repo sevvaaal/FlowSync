@@ -1,0 +1,331 @@
+// The rules of FlowSync, without any screen. Same numbers as in Topics 1 to 3:
+// 5 min to park and walk in, 3 min to answer a question, 5 min for the staff,
+// a new alert only after a change of 5 min, a faster route only if it saves 5 min.
+const WALK_IN = 5, GUEST_ANSWER = 3, STAFF_ANSWER = 5, STEP = 5;
+const OPEN = ["CONFIRMED", "OVERDUE", "DELAY_HOLD", "RESCHEDULED"];
+
+const clock = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+class RuleError extends Error {
+  constructor(message, times = []) {
+    super(message);
+    this.times = times;
+  }
+}
+
+class FlowSync {
+  constructor(db) {
+    this.db = db;
+  }
+
+  static fresh() {
+    const db = JSON.parse(JSON.stringify(SAMPLE));
+    db.next = 100;
+    db.bookings = db.bookings.map((b) => ({ ...b, status: "CONFIRMED", sample: true, log: [], inbox: [] }));
+    return db;
+  }
+
+  // ---- Reading ----
+  user(id) { return this.db.users.find((u) => u.id === id); }
+  restaurant(id) { return this.db.restaurants.find((r) => r.id === id); }
+  booking(id) { return this.db.bookings.find((b) => b.id === id); }
+  isOpen(b) { return OPEN.includes(b.status); }
+  ofGuest(id) { return this.db.bookings.filter((b) => b.guestId === id).sort((a, b) => a.day - b.day || a.time - b.time); }
+  ofRestaurant(id, day) {
+    return this.db.bookings.filter((b) => b.restaurantId === id && b.day === day).sort((a, b) => a.time - b.time);
+  }
+  trip(b) { return TRIPS[`${b.origin} ${b.restaurantId}`]; }
+  /** Until when the table is kept. */
+  limit(b) { return b.heldUntil ?? b.time + this.restaurant(b.restaurantId).grace; }
+  delay(b) { return b.eta - b.time; }
+  seatsLeft(restaurantId, day, time, without) {
+    const taken = this.db.bookings
+      .filter((b) => b.restaurantId === restaurantId && b.day === day && b.time === time && this.isOpen(b) && b.id !== without)
+      .reduce((sum, b) => sum + b.party, 0);
+    return this.restaurant(restaurantId).seats - taken;
+  }
+  slots(restaurantId, day) {
+    return SLOTS.filter((t) => day > 0 || t > this.db.now).map((time) => ({ time, left: this.seatsLeft(restaurantId, day, time) }));
+  }
+  /** Free times within 30 minutes (UC-01, 3a). */
+  near(restaurantId, day, time, party) {
+    return this.slots(restaurantId, day).filter((s) => s.left >= party && Math.abs(s.time - time) <= 30).map((s) => s.time);
+  }
+  /** Later times that solve the delay: the table is still kept when the guest arrives. */
+  helpfulTimes(b) {
+    const { grace } = this.restaurant(b.restaurantId);
+    return SLOTS.filter((t) => t > b.time && t + grace >= b.eta && this.seatsLeft(b.restaurantId, b.day, t, b.id) >= b.party);
+  }
+  /** The guest can ask for 15 or 30 minutes later (UC-06). */
+  laterTimes(b) { return this.helpfulTimes(b).filter((t) => t - b.time <= 30); }
+  /** What the restaurant may see. This is the only place that decides it. */
+  sharedEta(b) {
+    if (b.status === "COMPLETED" || b.status === "CANCELLED") return null;
+    // "Ask me": every delay needs its own yes. After that yes, the restaurant also sees when it gets better.
+    const agreed = b.late ? b.late.answer === "YES" : b.agreed;
+    return b.sharing === "AUTO_SHARE" || (b.sharing === "ASK_FIRST" && agreed) ? b.eta : null;
+  }
+  /** What waits for the staff: a delay that was shared, or a guest who asks for another time. */
+  staffQuestion(b) {
+    if (!this.isOpen(b) || b.proposal) return null;
+    if (b.request) return "TIME";
+    return b.late?.shared && b.late.handled !== "HOLD" ? "DELAY" : null;
+  }
+  guestQuestion(b) {
+    if (!this.isOpen(b)) return null;
+    if (b.proposal) return "PROPOSAL";
+    if (b.offer?.state === "OPEN") return "ROUTE";
+    if (b.late?.answer === "OPEN") return "SHARE";
+    return null;
+  }
+  questions() {
+    return this.db.bookings.filter((b) => !b.sample).map((b) => `${b.id}${this.guestQuestion(b) ?? ""}${this.staffQuestion(b) ?? ""}`).join();
+  }
+
+  // ---- Accounts ----
+  signIn(email, password) {
+    const user = this.db.users.find((u) => u.email === email.trim().toLowerCase() && u.password === password);
+    if (!user) throw new RuleError("Wrong e-mail or password.");
+    return user;
+  }
+  register(name, email, password) {
+    email = email.trim().toLowerCase();
+    if (this.db.users.some((u) => u.email === email)) throw new RuleError("This e-mail already has an account. Sign in instead.");
+    const user = { id: `u-${this.db.next++}`, name: name.trim(), email, password, role: "GUEST", sharing: "ASK_FIRST" };
+    this.db.users.push(user);
+    return user;
+  }
+
+  // ---- UC-01, UC-02: book a table that is linked to a trip ----
+  minutes(origin, restaurantId, mode) { return TRIPS[`${origin} ${restaurantId}`][mode]; }
+  factor(b) { return b.mode === "DRIVE" && !b.otherRoad && b.day === 0 ? TRAFFIC[this.db.traffic][1] : 1; }
+  checkSeats(restaurantId, day, time, party) {
+    const left = this.seatsLeft(restaurantId, day, time);
+    if (left >= party) return;
+    const near = this.near(restaurantId, day, time, party);
+    const why = left > 0 ? `${clock(time)} has only ${left} ${left === 1 ? "seat" : "seats"} left.` : `${clock(time)} is full.`;
+    throw new RuleError(`${why} ${near.length ? "These times are free:" : "Please try another day."}`, near);
+  }
+  leaveAt(b) { return b.time - WALK_IN - Math.round(b.left * this.factor(b)); }
+  book(guest, { restaurantId, day, time, party, origin, mode, sharing }) {
+    this.checkSeats(restaurantId, day, time, party);
+    const b = {
+      id: `b-${this.db.next++}`, guestId: guest.id, guestName: guest.name, restaurantId, day, time, party, origin, mode, sharing,
+      status: "CONFIRMED", left: this.minutes(origin, restaurantId, mode), walkIn: WALK_IN, departed: false, log: [], inbox: [],
+    };
+    b.total = b.left;
+    b.plannedLeave = this.leaveAt(b);
+    this.db.bookings.push(b);
+    this.log(b, `You booked with “${SHARING[sharing].label}”`);
+    this.follow(b);
+    return b;
+  }
+  cancel(b) {
+    b.status = "CANCELLED";
+    b.late = b.offer = b.request = b.proposal = null;
+    this.tell(b, "You cancelled this booking.");
+  }
+
+  // ---- UC-03: follow the trip and find a delay ----
+  depart(b) {
+    b.departed = true;
+    this.tell(b, "Trip started. We follow your arrival time.");
+    this.follow(b);
+  }
+  /** One minute passes. */
+  tick() {
+    this.db.now++;
+    for (const b of this.db.bookings) if (b.day === 0 && this.isOpen(b)) this.minute(b);
+  }
+  minute(b) {
+    if (b.sample) {
+      if (this.db.now >= b.eta) b.status = "COMPLETED";
+      return;
+    }
+    if (b.departed) {
+      if (b.left > 0) b.left = Math.max(0, b.left - 1 / this.factor(b));
+      else b.walkIn--;
+      if (b.walkIn <= 0) {
+        b.eta = this.db.now;
+        b.status = "COMPLETED";
+        b.late = b.offer = b.request = b.proposal = null;
+        this.tell(b, "You have arrived. Enjoy your meal!");
+        return;
+      }
+    } else if (this.db.now >= this.leaveAt(b) && !b.reminded) {
+      b.reminded = true;
+      this.tell(b, `Time to leave. The trip takes about ${Math.round(b.left * this.factor(b))} min.`);
+    }
+    this.timeouts(b);
+    this.follow(b);
+  }
+  timeouts(b) {
+    const { now } = this.db;
+    if (b.offer?.state === "OPEN" && now >= b.offer.until) b.offer.state = "EXPIRED";
+    if (b.late?.answer === "OPEN" && now >= b.late.until) {
+      b.late.answer = "NO";
+      b.agreed = false;
+      this.tell(b, "No answer, so the restaurant was not told.");
+    }
+    if (b.late?.shared && !b.late.handled && now >= b.late.staffUntil) {
+      b.late.handled = "RULE";
+      this.tell(b, `The restaurant has not answered yet. Your table is kept until ${clock(this.limit(b))}.`);
+    }
+  }
+  follow(b) {
+    const start = b.departed || b.day > 0 ? this.db.now : Math.max(this.db.now, this.leaveAt(b));
+    b.eta = b.day > 0 ? b.time : start + Math.ceil(b.left * this.factor(b)) + b.walkIn;
+    if (b.day > 0) return;
+    if (!b.departed && !b.reminded && Math.abs(this.leaveAt(b) - b.plannedLeave) >= STEP) {
+      b.plannedLeave = this.leaveAt(b);
+      this.tell(b, `Traffic has changed. Leave at ${clock(Math.max(this.db.now, b.plannedLeave))}.`);
+    }
+    if (b.eta <= this.limit(b)) return this.backOnTime(b);
+    if (!b.late) {
+      b.late = { eta: b.eta };
+      b.status = "OVERDUE";
+      this.tell(b, `You are running ${this.delay(b)} min late. New arrival time: ${clock(b.eta)}.`);
+    } else if (Math.abs(b.eta - b.late.eta) >= STEP) {
+      b.late.eta = b.eta;
+      this.tell(b, `Your arrival time changed to ${clock(b.eta)}.`);
+      if (b.late.shared) this.share(b);
+    }
+    this.offerRoute(b);
+    if (b.offer?.state !== "OPEN" && b.late && !b.late.answer) this.decideSharing(b);
+  }
+  backOnTime(b) {
+    if (!b.late) return;
+    if (b.late.shared) this.log(b, `Restaurant sees that you arrive at ${clock(b.eta)}, in time`);
+    b.late = null;
+    if (b.status === "OVERDUE") {
+      b.status = "CONFIRMED";
+      this.tell(b, `Good news: you arrive at ${clock(b.eta)}, in time for your table.`);
+    }
+  }
+
+  // ---- UC-04, UC-05: share a delay only with permission ----
+  decideSharing(b) {
+    if (b.sharing === "AUTO_SHARE") {
+      b.late.answer = "YES";
+      this.share(b);
+    } else if (b.sharing === "ASK_FIRST") {
+      b.late.answer = "OPEN";
+      b.late.until = this.db.now + GUEST_ANSWER;
+    } else {
+      b.late.answer = "NO";
+    }
+  }
+  share(b) {
+    // A new alert for the staff, also if they answered an earlier, shorter delay.
+    Object.assign(b.late, { shared: true, handled: null, staffUntil: this.db.now + STAFF_ANSWER });
+    this.log(b, `Restaurant sees: arriving ${clock(b.eta)}, ${this.delay(b)} min late`);
+  }
+  answerSharing(b, yes) {
+    if (b.late?.answer !== "OPEN") return;
+    b.late.answer = yes ? "YES" : "NO";
+    b.agreed = yes;
+    if (yes) this.share(b);
+    else this.log(b, "You chose not to tell the restaurant");
+  }
+  setSharing(b, sharing) {
+    if (b.sharing === sharing) return;
+    const seen = this.sharedEta(b) !== null;
+    b.sharing = sharing;
+    b.agreed = false;
+    this.log(b, `You switched to “${SHARING[sharing].label}”`);
+    if (b.late) {
+      b.late.answer = b.late.shared = null;
+      this.follow(b);
+    }
+    if (seen && this.sharedEta(b) === null) this.log(b, "Restaurant no longer sees your arrival time");
+  }
+
+  // ---- UC-06: a faster route or another time ----
+  offerRoute(b) {
+    const trip = this.trip(b);
+    if (!b.departed || b.mode !== "DRIVE" || b.otherRoad || b.offer || b.left < 10) return;
+    const eta = this.db.now + Math.ceil(b.left + trip.otherExtra) + b.walkIn;
+    if (b.eta - eta < STEP) return;
+    b.offer = { state: "OPEN", over: trip.other, eta, until: this.db.now + GUEST_ANSWER };
+  }
+  answerRoute(b, yes) {
+    if (b.offer?.state !== "OPEN") return;
+    b.offer.state = yes ? "TAKEN" : "DECLINED";
+    if (yes) {
+      b.otherRoad = b.offer.over;
+      b.left += this.trip(b).otherExtra;
+      this.tell(b, `New route over ${b.otherRoad}.`);
+    }
+    this.follow(b);
+  }
+  canAskLater(b) { return Boolean(b.late) && !b.request && !b.proposal && !this.guestQuestion(b) && this.laterTimes(b).length > 0; }
+  askLater(b, time) {
+    b.request = { time };
+    this.log(b, `Restaurant sees: you ask for ${clock(time)}`);
+  }
+  answerRequest(b, yes) {
+    const { time } = b.request;
+    b.request = null;
+    if (!yes) return this.tell(b, `The restaurant cannot offer ${clock(time)}. Your booking stays at ${clock(b.time)}.`);
+    this.move(b, time);
+    this.tell(b, `The restaurant agreed. Your table is now at ${clock(time)}.`);
+  }
+  answerProposal(b, yes) {
+    const { time } = b.proposal;
+    b.proposal = null;
+    if (!yes) {
+      if (b.late) b.late.staffUntil = this.db.now + STAFF_ANSWER;
+      return this.log(b, `You kept ${clock(b.time)}`);
+    }
+    this.move(b, time);
+    this.tell(b, `Your table is now at ${clock(time)}.`);
+  }
+  move(b, time) {
+    if (this.seatsLeft(b.restaurantId, b.day, time, b.id) < b.party) throw new RuleError(`${clock(time)} is full now.`);
+    Object.assign(b, { time, status: "RESCHEDULED", heldUntil: null, late: null });
+    this.follow(b);
+  }
+
+  // ---- UC-07, UC-08: the restaurant answers ----
+  hold(b, minutes) {
+    b.heldUntil = b.time + this.restaurant(b.restaurantId).grace + minutes;
+    b.status = "DELAY_HOLD";
+    b.request = null;
+    b.late.handled = "HOLD";
+    this.tell(b, `Your table is held ${minutes} min longer, until ${clock(b.heldUntil)}.`);
+  }
+  propose(b, time) {
+    b.proposal = { time };
+    this.tell(b, `The restaurant offers you a table at ${clock(time)}.`);
+  }
+  canRelease(b) { return b.day === 0 && this.isOpen(b) && this.db.now > this.limit(b); }
+  release(b) {
+    if (!this.canRelease(b)) throw new RuleError(`You can release this table after ${clock(this.limit(b))}.`);
+    b.status = "CANCELLED";
+    b.late = b.offer = b.request = b.proposal = null;
+    this.tell(b, "The restaurant released your table because the waiting time is over.");
+  }
+  setRules(restaurant, seats, grace) {
+    Object.assign(restaurant, { seats, grace });
+    for (const b of this.db.bookings) if (b.restaurantId === restaurant.id && !b.sample && this.isOpen(b)) this.follow(b);
+  }
+
+  setTraffic(traffic) {
+    this.db.traffic = traffic;
+    for (const b of this.db.bookings) if (b.day === 0 && !b.sample && this.isOpen(b)) this.follow(b);
+  }
+  /** Lets time pass, and stops as soon as somebody has a new question to answer. */
+  advance(minutes) {
+    const before = this.questions();
+    for (let i = 0; i < minutes && this.questions() === before; i++) this.tick();
+  }
+
+  tell(b, text) { b.inbox.unshift({ time: this.db.now, text }); }
+  log(b, text) { b.log.unshift({ time: this.db.now, text }); }
+}
+
+const SHARING = {
+  AUTO_SHARE: { label: "Share", hint: "The restaurant sees your arrival time for this booking." },
+  ASK_FIRST: { label: "Ask me", hint: "If you run late, we ask you before we tell the restaurant." },
+  PRIVATE: { label: "Private", hint: "Only you see your arrival time." },
+};
