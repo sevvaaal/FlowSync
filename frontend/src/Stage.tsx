@@ -52,7 +52,7 @@ export function Stage({ version }: { version: number }) {
         </main>
       )}
       <footer className="links">
-        <a href="#/">Sign-in page</a>
+        <a href="#/">First page</a>
         <span className="note">Student project. All restaurants and guests are invented.</span>
       </footer>
     </>

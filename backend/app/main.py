@@ -376,7 +376,7 @@ demo = APIRouter(prefix="/api/v1/demo")
 
 def demo_json(p: Platform) -> dict:
     return {"now": hhmm(p.clock.now), "speed": p.speed, "traffic": p.world.traffic, "mapsDown": p.world.maps_down,
-            "gatewayDown": p.world.gateway_down}
+            "gatewayDown": p.world.gateway_down, "trial": bool(p.trial)}
 
 
 @demo.get("/state")
@@ -386,6 +386,7 @@ def demo_state(p: Platform = Depends(get_platform)):
 
 @demo.patch("/state")
 def demo_change(body: DemoSettings, p: Platform = Depends(get_platform)):
+    p.trial = None  # somebody else moves the clock now
     if body.speed is not None:
         p.speed = body.speed
     if body.traffic is not None:
@@ -399,6 +400,7 @@ def demo_change(body: DemoSettings, p: Platform = Depends(get_platform)):
 
 @demo.post("/advance")
 def demo_advance(body: Advance, p: Platform = Depends(get_platform)):
+    p.trial = None
     for _ in range(body.minutes * 2):
         if p.step():
             p.speed = 0
@@ -416,6 +418,12 @@ def demo_reset(p: Platform = Depends(get_platform)):
 def demo_session(role: Literal["guest", "staff", "admin"], p: Platform = Depends(get_platform)):
     with p.session() as s:
         return session_json(s.get(User, f"u-{role}"), p.secret)
+
+
+@demo.post("/trial/{role}")
+def demo_trial(role: Literal["guest", "staff"], p: Platform = Depends(get_platform)):
+    p.join_trial(role)
+    return demo_session(role, p)
 
 
 def maps_from_env():

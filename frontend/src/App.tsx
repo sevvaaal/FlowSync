@@ -2,8 +2,10 @@ import { inPage, onStart, type StartState } from "@server";
 import { useEffect, useState } from "react";
 import { AccountPage } from "./AccountPage";
 import { type Session, useLiveVersion } from "./api";
-import { Home } from "./Home";
+import { SignIn } from "./SignIn";
 import { Stage } from "./Stage";
+import { NEW_ACCOUNT, SIGN_IN } from "./Trial";
+import { Welcome } from "./Welcome";
 
 function useHash(): string {
   const [hash, setHash] = useState(location.hash);
@@ -45,13 +47,24 @@ export function App() {
   useEffect(() => onStart(setStart), []);
   const version = useLiveVersion();
   const hash = useHash();
+  const open = (next: Session) => {
+    setEnded(false);
+    setSession(next);
+    location.hash = "#/";
+  };
   const demo = hash === "#/demo"; // both screens with the demo controls, for presentations
   if (!demo && !session) {
-    return <Home start={start} ended={ended} onSession={(next) => { setEnded(false); setSession(next); }} />;
+    const page = { start, onSession: open };
+    return hash === SIGN_IN || hash === NEW_ACCOUNT
+      ? <SignIn key={hash} isNew={hash === NEW_ACCOUNT} ended={ended} {...page} />
+      : <Welcome inPage={inPage} {...page} />;
   }
   if (!start.ready) return <Starting error={start.error} />;
   if (demo || !session) return <Stage version={version} />;
-  return <AccountPage session={session} version={version} onLeave={(byServer) => { setEnded(byServer); setSession(null); }} />;
+  return (
+    <AccountPage key={session.token} session={session} version={version} onSession={open}
+      onLeave={(byServer, next = byServer ? SIGN_IN : "#/") => { setEnded(byServer); setSession(null); location.hash = next; }} />
+  );
 }
 
 /** Only on GitHub Pages, while the backend is downloaded into the browser. */

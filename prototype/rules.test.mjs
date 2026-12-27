@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-const code = ["data.js", "rules.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\n");
-const { FlowSync, clock, RESTAURANTS } = vm.runInNewContext(`${code}\n;({ FlowSync, clock, RESTAURANTS })`);
+const code = ["data.js", "rules.js", "trial.js"].map((f) => readFileSync(new URL(f, import.meta.url), "utf8")).join("\n");
+const { FlowSync, clock, RESTAURANTS, Trial } = vm.runInNewContext(`${code}\n;({ FlowSync, clock, RESTAURANTS, Trial })`);
 
 const plan = { restaurantId: "r-moda", day: 0, time: 1200, party: 4, origin: "maslak", mode: "DRIVE", sharing: "ASK_FIRST" };
 function start(change = {}) {
@@ -185,3 +185,31 @@ test("the app needs no server, no network and no library", () => {
     assert.doesNotMatch(read(f), /https?:|\/\/cdn|@import|fetch\(|XMLHttp|type="module"|url\(/, f);
   }
 });
+
+/** Runs the trial until the visitor has to act or it is over. */
+const play = (t) => { let i = 0; while (!t.done && !t.waits && i++ < 200) t.step(); assert.ok(i < 200, "never stopped"); return i; };
+for (const yes of [true, false]) {
+  test(`trial as a diner who says ${yes ? "yes" : "no"}`, () => {
+    const t = new Trial("GUEST");
+    play(t);
+    assert.ok(t.b.reminded && !t.b.departed);
+    t.app.depart(t.b);
+    assert.ok(play(t) < 10, "the question comes soon");
+    assert.equal(t.app.guestQuestion(t.b), "SHARE");
+    assert.equal(t.app.sharedEta(t.b), null);
+    t.app.answerSharing(t.b, yes);
+    play(t);
+    assert.equal(t.b.status, "COMPLETED");
+    assert.equal(Boolean(t.b.heldUntil), yes);
+  });
+}
+for (const answer of ["hold", "propose"]) {
+  test(`trial as a restaurant: ${answer}`, () => {
+    const t = new Trial("STAFF");
+    play(t);
+    assert.equal(t.app.staffQuestion(t.b), "DELAY");
+    t.app[answer](t.b, answer === "hold" ? 30 : t.app.helpfulTimes(t.b)[0]);
+    play(t);
+    assert.equal(t.b.status, "COMPLETED");
+  });
+}

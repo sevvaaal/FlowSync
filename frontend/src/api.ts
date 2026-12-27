@@ -7,7 +7,7 @@ export type Slot = { slotId: string; time: string; remainingCapacity: number };
 export type Venue = { businessId: string; name: string; address: string; slots: Slot[] };
 export type Day = { date: string; label: string };
 export type Venues = { date: string; days: Day[]; businesses: Venue[] };
-export type Session = { token: string; role: "GUEST" | "STAFF" | "ADMIN"; userId: string; fullName: string; businessId: string | null };
+export type Session = { token: string; role: "GUEST" | "STAFF" | "ADMIN"; userId: string; fullName: string; businessId: string | null; trial?: boolean };
 export type LogLine = { id: string; time: string; status: "DELIVERED" | "FAILED"; message: string };
 
 export type Trip = {
@@ -99,6 +99,7 @@ export type DemoState = {
   traffic: "CLEAR" | "HEAVY" | "JAM";
   mapsDown: boolean;
   gatewayDown: boolean;
+  trial: boolean;
 };
 
 export class ApiError extends Error {

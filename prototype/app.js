@@ -10,7 +10,8 @@ let app = new FlowSync(read(localStorage, KEY) ?? FlowSync.fresh());
 let userId = read(sessionStorage, ME);
 let draft = newDraft();
 let problem = null; // the last error, shown on the current screen
-let isNew = false; // sign-in page: create an account
+let trial = null; // the guided trial, while it is open
+let pressed = false; // a button is held down: do not redraw it
 let cancelling = false;
 let find = { text: "", district: "" }; // the search on the first guest page
 let showControls = window.innerWidth > 700;
@@ -46,32 +47,93 @@ const radios = (name, value, options) => options.map((o) => `
   </label>`).join("");
 
 // ---- Screens ----
-function signInScreen() {
+/** The first page: what FlowSync does, in four screens. Signing in has its own page. */
+function welcomeScreen() {
+  const shot = (title, text, picture) => `<li><h2>${title}</h2><p>${text}</p><div class="shot" aria-hidden="true">${picture}</div></li>`;
   return `
-  <main class="entry">
-    <section class="intro">
-      <p class="name">FlowSync</p>
-      <h1 tabindex="-1">Arrive on time, or let the restaurant know.</h1>
-      <p>FlowSync tells you when to leave for your table. If you run late, the restaurant hears about it only if you agree.</p>
+  <div class="welcome">
+    <header><b class="name">FlowSync</b><a href="#sign-in">Sign in</a></header>
+    <section class="hero">
+      <h1 tabindex="-1"><span>Running late for dinner?</span> <span>Keep your table.</span></h1>
+      <p>Book a restaurant, and FlowSync tells you when to leave. If traffic makes you late, the restaurant can hold your table.</p>
+      <div class="calls"><a class="button" href="#sign-in">Get started</a>${button("Try it without an account", "try", "GUEST")}</div>
     </section>
-    <section>
+    <ol class="shots" tabindex="0" aria-label="How it works">
+      ${shot("Book a table", "Choose a restaurant, a time, and where you start from.", `
+        <b>Moda Sofrası</b><span>Today, 4 guests</span>
+        <p class="shot-row"><i>19:45</i><i class="on">20:00</i><i>20:15</i></p>
+        <span>From Maslak, by</span>
+        <p class="shot-row"><i class="on">Car</i><i>Metro</i><i>Walk</i></p>
+        <span>Leave at 19:19</span>
+        <i class="shot-button on last">Book table</i>`)}
+      ${shot("Leave at the right time", "We follow the traffic and remind you when to go.", `
+        <div class="shot-head"><span>Table at 20:00</span><strong>Leave at 19:19</strong></div>
+        <div class="map"><svg viewBox="30 0 320 205">${WATER}
+          <path class="road" d="M178 22 Q224 86 206 186"/><circle class="you" cx="178" cy="22" r="9"/><circle class="end goal" cx="206" cy="186" r="10"/></svg></div>
+        <span>Car, 36 min trip</span>
+        <p class="shot-note"><b>19:19</b> Time to leave.</p>`)}
+      ${shot("Late? You decide", "We ask before we tell the restaurant anything.", `
+        <div class="shot-head pink"><span>Table at 20:00</span><strong>36 min late</strong></div>
+        <div class="shot-ask"><b>Tell the restaurant?</b><span>They will see “arriving 20:36”.</span>
+          <i class="shot-button on">Tell them</i><i class="shot-button">Don’t tell</i></div>`)}
+      ${shot("Your table is held", "The restaurant sees the delay early and answers with one tap.", `
+        <b>Bookings</b>
+        <div class="shot-head pink"><span>Deniz, table for 4</span><strong>Arrives 20:36</strong></div>
+        <i class="shot-button on">Hold 30 min longer</i><i class="shot-button">Offer another time</i>
+        <p class="shot-note"><b>20:30</b> Lara, on time</p>`)}
+    </ol>
+    <section class="sees"><h2>What the restaurant sees</h2>
+      <dl>
+        <div><dt>If you share</dt><dd>Your arrival time, and how late you are.</dd></div>
+        <div><dt>If you don’t</dt><dd>Your booking, and nothing about the delay.</dd></div>
+        <div><dt>Never</dt><dd>Where you are, or which way you take.</dd></div>
+      </dl></section>
+    <section class="last-call"><h2>See it for yourself</h2>
+      <p>The trial takes about a minute. You are on the way to dinner, and the traffic gets worse.</p>
+      <div class="calls">${button("Try it as a diner", "try", "GUEST")}${button("Try it as a restaurant", "try", "STAFF")}
+        <a href="#sign-in">Sign in or create an account</a></div></section>
+    <footer>Student project. All restaurants and guests are invented.</footer>
+  </div>`;
+}
+
+function signInScreen(isNew) {
+  return `
+  <div class="welcome">
+    <header><a class="name" href="#">FlowSync</a><a href="#">How it works</a></header>
+    <main class="entry">
       <form class="card" data-form="${isNew ? "register" : "sign-in"}">
-        <h2>${isNew ? "Create your account" : "Sign in"}</h2>
+        <h1 tabindex="-1">${isNew ? "Create your account" : "Sign in"}</h1>
         ${isNew ? `<label>Name <input id="name" name="name" required maxlength="60" autocomplete="name"></label>` : ""}
         <label>E-mail <input id="email" name="email" type="email" required maxlength="100" autocomplete="username"></label>
         <label>Password <input id="password" name="password" type="password" required ${isNew ? 'minlength="6"' : ""} autocomplete="${isNew ? "new-password" : "current-password"}"></label>
         ${isNew ? `<p class="hint">At least 6 characters. This is a prototype that stores it unprotected in your browser: do not use a real password.</p>` : ""}
         ${errorBox()}
         <button class="primary">${isNew ? "Create account" : "Sign in"}</button>
-        ${button(isNew ? "I already have an account" : "Create an account", "toggle-new", "", "link")}
+        <p>${isNew ? `Already have an account? <a href="#sign-in">Sign in</a>` : `New here? <a href="#new-account">Create an account</a>`}</p>
       </form>
-      <p class="samples">Just looking? Use a sample account:<br>
-        ${button("Guest", "sample", "u-guest", "link")}
-      </p>
-      <p class="samples join"><select id="sample-staff" aria-label="Restaurant">${app.db.users.filter((u) => u.role === "STAFF").map((u) =>
-        `<option value="${u.id}">${esc(app.restaurant(u.restaurantId).name)}</option>`).join("")}</select>${button("Open restaurant", "sample-staff")}</p>
-    </section>
-  </main>`;
+      <section class="no-account">
+        <h2>No account? Try it first.</h2>
+        <div class="calls">${button("As a diner", "try", "GUEST")}${button("As a restaurant", "try", "STAFF")}</div>
+        <details><summary>Sample accounts</summary>
+          <p>They open the full app without the guided trial.</p>
+          <p>${button("Open guest", "sample", "u-guest")}</p>
+          <p class="join"><select id="sample-staff" aria-label="Restaurant">${app.db.users.filter((u) => u.role === "STAFF").map((u) =>
+            `<option value="${u.id}">${esc(app.restaurant(u.restaurantId).name)}</option>`).join("")}</select>${button("Open restaurant", "sample-staff")}</p>
+        </details>
+      </section>
+    </main>
+  </div>`;
+}
+
+/** The line above the screen during the trial. */
+function guide() {
+  if (!trial) return "";
+  const [title, text] = trial.text;
+  const guest = trial.role === "GUEST";
+  return `<section class="guide" aria-label="Trial"><div role="status"><b>${title}</b><p>${text}</p></div>
+    ${trial.done ? `<div class="calls">${button(guest ? "Now see the restaurant’s side" : "Now see the diner’s side", "try", guest ? "STAFF" : "GUEST")}
+      ${button("Try again", "try", trial.role)}</div>` : ""}
+    ${button(trial.done ? "Create an account" : "Leave the trial", "leave-trial", trial.done ? "#new-account" : "#", "link")}</section>`;
 }
 
 function restaurantsScreen() {
@@ -396,7 +458,10 @@ const NAV = {
 
 function screen() {
   const user = me();
-  if (!user) return signInScreen();
+  if (!user) {
+    const isNew = location.hash === "#new-account";
+    return isNew || location.hash === "#sign-in" ? signInScreen(isNew) : welcomeScreen();
+  }
   const [page, sub] = location.hash.split("/");
   const guest = user.role === "GUEST";
   let body;
@@ -413,14 +478,15 @@ function screen() {
   return `
   <header class="bar"><b class="name">FlowSync</b>
     <nav aria-label="Main">${NAV[user.role].map(([href, label]) => `<a href="${href}" ${href === here ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
-    <span class="who">${esc(user.name)}</span>${button("Sign out", "sign-out")}</header>
+    ${trial ? `<span>Time <b>${clock(app.db.now)}</b></span>` : ""}
+    <span class="who">${esc(user.name)}</span>${trial ? "" : button("Sign out", "sign-out")}</header>
   ${asks.filter((b) => location.hash !== `#booking/${b.id}`).map((b) =>
     `<p class="notice" role="alert">Your trip to ${esc(app.restaurant(b.restaurantId).name)} needs an answer. <a href="#booking/${b.id}">Open it</a></p>`).join("")}
   <main class="${guest ? "guest" : "staff"}${body.includes('id="results"') ? " wide" : ""}">${body}</main>`;
 }
 
 function controls() {
-  if (!me()) return "";
+  if (!me() || trial) return "";
   return `<aside aria-label="Test controls">
     ${button(showControls ? "Hide test controls" : "Test controls", "toggle-controls", "", "link", `aria-expanded="${showControls}"`)}
     <span>Time <b>${clock(app.db.now)}</b></span>
@@ -434,13 +500,15 @@ function controls() {
 let shownPage = null;
 function render() {
   const root = document.getElementById("app");
-  const page = `${userId} ${location.hash} ${isNew}`;
+  const page = `${userId} ${location.hash}`;
   const same = page === shownPage;
   const focus = document.activeElement;
   const key = focus?.id ? `#${CSS.escape(focus.id)}`
     : focus?.dataset?.act ? `[data-act="${focus.dataset.act}"][data-arg="${CSS.escape(focus.dataset.arg)}"]` : null;
   const typed = same ? [...root.querySelectorAll("form[data-form] input:not([type=radio]), .alert select")].map((i) => [i.id, i.value]) : [];
   root.innerHTML = screen();
+  const top = document.getElementById("top"), line = guide();
+  if (top.dataset.line !== line) { top.innerHTML = line; top.dataset.line = line; } // read aloud only when it changes
   document.getElementById("controls").innerHTML = controls();
   for (const [id, value] of typed) {
     const input = document.getElementById(id);
@@ -464,7 +532,6 @@ const go = (hash) => {
 
 function enter(user) {
   userId = user.id;
-  isNew = false;
   write(sessionStorage, ME, userId);
   draft = newDraft();
   find = { text: "", district: "" };
@@ -477,7 +544,21 @@ const pair = (arg) => { const [id, value] = arg.split(" "); return [app.booking(
 
 const ACTIONS = {
   "go": go,
-  "toggle-new": () => { isNew = !isNew; },
+  "try": (role) => {
+    trial = new Trial(role);
+    app = trial.app;
+    userId = role === "GUEST" ? "u-guest" : "u-moda";
+    draft = newDraft();
+    go(role === "GUEST" ? `#booking/${trial.b.id}` : "#tonight");
+    clearTimeout(timer);
+    timer = setTimeout(runTrial, trial.pause);
+  },
+  "leave-trial": (hash) => {
+    trial = null;
+    app = new FlowSync(read(localStorage, KEY) ?? FlowSync.fresh());
+    userId = null;
+    go(hash);
+  },
   "sample": (id) => enter(app.user(id)),
   "sample-staff": () => enter(app.user(document.getElementById("sample-staff").value)),
   "find-all": () => { find = { text: "", district: "" }; },
@@ -524,10 +605,19 @@ function perform(work) {
     if (!(error instanceof RuleError)) throw error;
     problem = error;
   }
-  write(localStorage, KEY, app.db);
+  if (!trial) write(localStorage, KEY, app.db);
   render();
   document.querySelector(".error")?.scrollIntoView({ block: "center" });
 }
+
+let timer = null;
+function runTrial() {
+  if (!trial) return;
+  if (!pressed && trial.step()) render();
+  if (!trial.done) timer = setTimeout(runTrial, trial.pause);
+}
+document.addEventListener("pointerdown", () => { pressed = true; });
+for (const end of ["pointerup", "pointercancel"]) document.addEventListener(end, () => setTimeout(() => { pressed = false; }));
 
 document.addEventListener("click", (e) => {
   const target = e.target.closest("[data-act]");
@@ -561,7 +651,7 @@ document.addEventListener("input", (e) => {
 });
 window.addEventListener("hashchange", () => { problem = null; cancelling = false; saved = ""; render(); });
 window.addEventListener("storage", (e) => { // the other tab changed something
-  if (e.key !== KEY) return;
+  if (e.key !== KEY || trial) return;
   app = new FlowSync(read(localStorage, KEY) ?? FlowSync.fresh());
   render();
 });

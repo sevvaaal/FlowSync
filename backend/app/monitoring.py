@@ -126,6 +126,7 @@ class MonitoringService:
         self.detector = detector
         self.dispatcher = dispatcher
         self.phones = phones
+        self.suggest_routes = True
 
     def update_eta(self, s: Session, res: Reservation, origin: Point, departed: bool, now: datetime) -> Eta:
         result = self.refresh_plan(s, res, origin, departed, now)
@@ -146,7 +147,7 @@ class MonitoringService:
         phone, rid = self.phones.get(res.reservation_id), res.reservation_id
         declined = s.scalar(select(RoutePlan).where(RoutePlan.delay_id == delay.delay_id,
                                                     RoutePlan.state == "DECLINED").limit(1))
-        if not phone or phone.detour() or declined or route_offer(s, rid):
+        if not self.suggest_routes or not phone or phone.detour() or declined or route_offer(s, rid):
             return
         venue = venue_of(s, res)
         road = self.faster_route(res, origin, (venue.latitude, venue.longitude), now)

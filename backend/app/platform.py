@@ -16,6 +16,7 @@ from .phones import Phones
 from .reservations import ReservationService
 from .routing import DemoConditions, FallbackEtaEstimator, RouteProvider, RoutingService, SimulatedMapsAdapter, World
 from .seed import seed
+from .trial import Trial
 
 
 class Platform:
@@ -37,6 +38,7 @@ class Platform:
             self.world = World()
             self.speed = 0
             self.waiting: set[tuple] = set()
+            self.trial: Trial | None = None
             self._sessions = make_session_factory(self.db_path)
             self.locks = SlotLocks()
             maps = DemoConditions(self.maps, self.world)
@@ -49,6 +51,17 @@ class Platform:
             self.reservations = ReservationService(self)
             seed(self)
             self.version += 1
+
+    def join_trial(self, role: str):
+        """Starts the trial, or lets a second visitor play the other side."""
+        with self.step_lock:
+            if self.trial is None or self.trial.done:
+                self.reset()
+                trial = Trial(self)
+                trial.begin()
+                self.trial = trial
+            self.trial.people.add(role)
+            self.trial.act()
 
     def session(self):
         """One transaction: commits at the end, rolls back on an error."""
@@ -73,11 +86,25 @@ class Platform:
                     ScheduleOptimization.accepted_by_business.is_(None))))}
             new_question = bool(waiting - self.waiting)
             self.waiting = waiting
+            if self.trial and not self.trial.done:
+                self.trial.act()
             self.version += 1
             return new_question
 
+    def _follow_trial(self):
+        """The trial decides how fast its clock runs. It looks again only
+        when something has changed."""
+        if self.trial and self.version != self._trial_seen:
+            with self.step_lock:
+                if self.trial and not self.trial.done:
+                    self.trial.act()
+                self.speed = 0 if not self.trial or self.trial.done else self.trial.speed
+            self._trial_seen = self.version
+
     async def run_worker(self):
+        self._trial_seen = -1
         while True:
+            await asyncio.to_thread(self._follow_trial)
             if hasattr(self.maps, "forget_old"):
                 self.maps.forget_old()  # no guest position stays for 60 seconds (NFR-03)
             if not self.speed:

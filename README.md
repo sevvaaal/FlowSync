@@ -12,12 +12,13 @@ This is a student project in progress. All restaurants and guests are invented.
 | --- | --- | --- |
 | **Demo** (`backend/`, `frontend/`) | The working system: server, database, real map, three kinds of accounts | <https://sevvaaal.github.io/FlowSync/> or `./start.sh` |
 | **Prototype** (`prototype/`) | The main screens in plain HTML, CSS and JavaScript, with 15 restaurants | Open `prototype/index.html` |
-| **Wireframes** (`wireframes/`) | 10 sketches of the screens | Open `wireframes/index.html` |
+| **Wireframes** (`wireframes/`) | 11 sketches of the screens | Open `wireframes/index.html` |
 
 ## What works now
 
 | | Demo | Prototype |
 | --- | --- | --- |
+| A first page that explains the app, and a trial without an account | Yes | Yes |
 | Create an account, sign in and out | Yes | Yes |
 | Book a table, with free times nearby if a time is full | Yes | Yes |
 | Cancel a booking | Yes | Yes |
@@ -47,12 +48,21 @@ You need Python 3.11 or newer and Node.js 22 or newer.
 ./start.sh
 ```
 
-Then open <http://localhost:8000> to sign in, or <http://localhost:8000/#/demo> for the demo view with both screens. Every
+Then open <http://localhost:8000>, or <http://localhost:8000/#/demo> for the demo view with both screens. Every
 start, and the **Start over** button, begins with fresh sample data.
+
+## The first page and the trial
+
+The first page explains FlowSync in four small screens. *Try it* opens a guided evening without an account: a table is
+booked for 20:00, the guest is about to leave, and the traffic gets worse. The clock runs by itself and waits when the
+visitor has to answer. If only one side is open, the trial plays the other side. It takes about a minute.
+
+On a shared server (`./start.sh`) there is one evening for everybody, so starting a new trial begins with fresh sample
+data. Two people can also play the two sides of the same trial. On GitHub Pages every visitor has a private copy.
 
 ## Sign in
 
-Everybody uses the same form, and the account decides which screen opens. To use the guest app and the restaurant
+*Sign in* is a page of its own. Everybody uses the same form, and the account decides which screen opens. To use the guest app and the restaurant
 dashboard like real users, sign in to them in two tabs:
 
 | Account | Opens |
@@ -61,10 +71,11 @@ dashboard like real users, sign in to them in two tabs:
 | `staff@flowsync.test` (Moda Sofrası) or `staff2@flowsync.test` (Karaköy Balıkhane) | Restaurant dashboard |
 | `admin@flowsync.test` | Administrator |
 
-The *sample account* links sign in without typing. All of these accounts share the password `DEMO_PASSWORD` in
+The links under *Sample accounts* sign in without typing. All of these accounts share the password `DEMO_PASSWORD` in
 `backend/app/seed.py`. New accounts disappear with **Start over**.
 
-**The clock stands still until you start it in the demo view**, in another tab. Until then no trip begins.
+**Outside the trial, the clock stands still until you press *Let time run***, or start it in the demo view. Until then no
+trip begins.
 
 The administrator checks consent records (who agreed to what, what was shared, and when), blocks accounts, and adds staff
 accounts. Trip data stays out of this page.
@@ -145,9 +156,10 @@ Download the repository and open `prototype/index.html`. It needs no server, no 
 
 - The sample data is in `prototype/data.js`. Changes stay in the browser's localStorage, and **Start over** brings the
   sample data back.
-- Choose *Guest*, or a restaurant from the list, to sign in without typing. Open the file in two tabs to see both sides at
+- *Try it* on the first page opens a guided evening. It uses its own copy of the sample data.
+- *Sample accounts* on the sign-in page open the guest app or one of the 15 restaurants without typing. Open the file in two tabs to see both sides at
   the same time.
-- The dark bar at the bottom is not part of the app. It moves the clock and changes the traffic.
+- The dark bar at the bottom, which the trial does not need, is not part of the app. It moves the clock and changes the traffic.
 - The map is a sketch and the travel times are invented.
 
 # Code
@@ -163,16 +175,19 @@ backend/app/
   osm.py            real roads from OpenStreetMap
   models.py         the 12 tables
   admin.py          accounts and consent records
+  trial.py          the guided trial on the first page
   browser.py        runs the backend inside a web page
 frontend/src/
-  Home.tsx          sign-in
+  Welcome.tsx       the first page
+  SignIn.tsx        sign-in and new accounts
+  Trial.tsx         the line that guides a trial
   Guest.tsx, Restaurant.tsx, Admin.tsx   the three screens
   Stage.tsx         the demo view with both screens
   Channel.tsx       what the restaurant receives
   RouteMap.tsx      the map
   server/           the connection to the backend
 prototype/
-  data.js, rules.js, app.js              sample data, rules, screens
+  data.js, rules.js, trial.js, app.js    sample data, rules, trial, screens
 ```
 
 Run the tests:
