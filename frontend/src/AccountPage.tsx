@@ -55,7 +55,7 @@ export function AccountPage({ role, version }: { role: Role; version: number }) 
   return (
     <>
       <header className="bar">
-        <h1>FlowSync</h1>
+        <h1><a href="#/">FlowSync</a></h1>
         <span>{PAGES[role].title}</span>
         {demo && <span>Demo time <b>{demo.now}</b></span>}
         {session && (
@@ -76,7 +76,7 @@ export function AccountPage({ role, version }: { role: Role; version: number }) 
           <Restaurant session={session} version={version} />
         )}
       </main>
-      <footer className="links center"><a href="#/">Back to the demo with both screens</a></footer>
+      <footer className="links center"><a href="#/demo">Demo with both screens</a></footer>
     </>
   );
 }

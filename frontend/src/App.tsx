@@ -2,12 +2,16 @@ import { inPage, onStart } from "@server";
 import { useEffect, useState } from "react";
 import { AccountPage } from "./AccountPage";
 import { useLiveVersion } from "./api";
+import { Home } from "./Home";
 import { Stage } from "./Stage";
 
 function useHash(): string {
   const [hash, setHash] = useState(location.hash);
   useEffect(() => {
-    const update = () => setHash(location.hash);
+    const update = () => {
+      setHash(location.hash);
+      window.scrollTo(0, 0);
+    };
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
@@ -19,6 +23,7 @@ export function App() {
   useEffect(() => onStart(setStart), []);
   const version = useLiveVersion();
   const hash = useHash();
+  if (!["#/demo", "#/guest", "#/restaurant", "#/admin"].includes(hash)) return <Home {...start} />;
   if (!start.ready) return <Starting error={start.error} />;
   if (hash === "#/guest") return <AccountPage key="guest" role="GUEST" version={version} />;
   if (hash === "#/restaurant") return <AccountPage key="staff" role="STAFF" version={version} />;
@@ -30,7 +35,7 @@ export function App() {
 function Starting({ error }: { error?: string }) {
   return (
     <main className="starting">
-      <h1>FlowSync</h1>
+      <h1><a href="#/">FlowSync</a></h1>
       {error ? (
         <p className="error" role="alert">{error}</p>
       ) : (

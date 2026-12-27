@@ -46,6 +46,23 @@ button.quiet { border-color: transparent; background: none; text-decoration: und
 .error button { margin: 8px 8px 0 0; }
 .page-error { margin: 24px; }
 
+h1 a { text-decoration: none; }
+h1 a:hover { text-decoration: underline; }
+
+/* First page */
+.home > header { background: var(--blue); border-bottom: 1.5px solid var(--ink); }
+.home > header > div, .home > main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; max-width: 1040px; margin: 0 auto; padding: 28px 24px 40px; }
+.home .name { font-size: 1.5rem; font-weight: 700; margin-bottom: clamp(24px, 9vh, 88px); }
+.home h1 { font-size: clamp(2.25rem, 6vw, 4rem); line-height: 1.05; letter-spacing: -0.02em; max-width: 26ch; }
+.home .lead { font-size: 1.25rem; max-width: 34em; }
+.home .start { justify-self: start; margin-top: 14px; padding: 14px 24px; border-radius: 10px; background: var(--ink); color: var(--paper); font-size: 1.125rem; font-weight: 600; text-decoration: none; }
+.home .start:hover { background: #45454d; }
+.home ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.home li a { display: grid; align-content: start; gap: 4px; height: 100%; padding: 18px 20px; border: 1.5px solid var(--ink); border-radius: 16px; background: #fff; text-decoration: none; }
+.home li a:hover { background: #efece4; }
+.home li b { font-size: 1.125rem; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 760px) { .home ul { grid-template-columns: minmax(0, 1fr); } }
+
 /* Demo controls */
 .controls {
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px;

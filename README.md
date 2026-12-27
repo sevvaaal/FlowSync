@@ -16,7 +16,7 @@ You need Python 3.11 or newer and Node.js 22 or newer.
 ./start.sh
 ```
 
-Then open <http://localhost:8000>. Every start, and the **Start over** button, begins with fresh sample data.
+Then open <http://localhost:8000> and choose **Start the demo**, or go straight to <http://localhost:8000/#/demo>. Every start, and the **Start over** button, begins with fresh sample data.
 
 ## What you see
 
@@ -29,7 +29,7 @@ itself when the guest or the restaurant has a new question to answer.
 
 ### Separate screens with sign-in
 
-The start page shows both screens and signs in by itself. To use them like real users, open them in two tabs:
+The demo shows both screens and signs in by itself. To use them like real users, open them in two tabs:
 
 | Page | Demo account |
 | --- | --- |
@@ -38,7 +38,7 @@ The start page shows both screens and signs in by itself. To use them like real 
 | <http://localhost:8000/#/admin> | `admin@flowsync.test` |
 
 *Use the demo account* signs in without typing. All demo accounts share the password `DEMO_PASSWORD` in `backend/app/seed.py`. New accounts disappear with **Start over**.
-Control the clock and the traffic from the start page in another tab.
+Control the clock and the traffic from the demo in another tab. The name *FlowSync* on every screen leads back to the first page.
 
 The administrator checks consent records (who agreed to what, what was shared, and when), blocks accounts, and adds staff
 accounts. Trip data stays out of this page.
@@ -116,7 +116,7 @@ backend/app/
   models.py         the 12 tables
   admin.py          accounts and consent records
   browser.py        runs the backend inside a web page
-frontend/src/       Stage.tsx (both screens), AccountPage.tsx (sign-in), Guest.tsx, Restaurant.tsx, Admin.tsx,
+frontend/src/       Home.tsx (first page), Stage.tsx (both screens), AccountPage.tsx (sign-in), Guest.tsx, Restaurant.tsx, Admin.tsx,
                     Channel.tsx, RouteMap.tsx, server/ (the connection to the backend)
 ```
 

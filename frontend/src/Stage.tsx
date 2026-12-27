@@ -73,7 +73,7 @@ function Controls({ version, onReset }: { version: number; onReset: () => void }
   if (!data) return error && <p className="error page-error" role="alert">{error.message}</p>;
   return (
     <header className="controls">
-      <h1>FlowSync</h1>
+      <h1><a href="#/">FlowSync</a></h1>
       <div className="clock"><span>Demo time</span><b>{data.now}</b></div>
       <div className="group" role="group" aria-label="Clock speed">
         {SPEEDS.map(([speed, label]) => (
